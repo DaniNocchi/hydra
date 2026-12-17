@@ -37,6 +37,8 @@ hydra-media = { path = "../hydra-media" }
 hydra-store = { path = "../hydra-store" }
 hydra-archive = { path = "../hydra-archive" }
 chrono.workspace = true
+# autoscan fork: folder notifications for the automatic scan
+notify = "9"
 pulldown-cmark.workspace = true
 # parsing the recompilation README's HTML to sanitize it
 tl = "0.7"

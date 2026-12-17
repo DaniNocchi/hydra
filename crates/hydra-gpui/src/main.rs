@@ -595,6 +595,9 @@ fn main() {
                 services::library_sync::init(cx);
                 // the Steam library watch (installs and uninstalls Steam makes)
                 services::steam_install_watch::watch_libraries();
+                // autoscan fork: the automatic scan (folder notifications,
+                // the periodic scan and the uninstall check)
+                services::auto_scan::init();
                 // the screenshots (the hotkey, captures, uploads)
                 screenshots::init();
                 game_overlay::start(cx);

@@ -10,6 +10,8 @@ pub mod auth;
 #[cfg(target_os = "linux")]
 pub mod auth_gtk;
 pub mod auth_window;
+// autoscan fork
+pub mod auto_scan;
 pub mod autolaunch;
 pub mod chat;
 pub mod checkout;

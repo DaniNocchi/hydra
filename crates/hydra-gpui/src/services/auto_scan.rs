@@ -1,0 +1,334 @@
+//! autoscan fork: the automatic scan. It only links games already in the
+//! library to their executables (never adds one), and stays cheap:
+//!
+//! - **Folder notifications** (`notify`: ReadDirectoryChangesW on Windows,
+//!   inotify on Linux): the system tells us when a file appears in a watched
+//!   folder, at no cost while nothing changes. Only `.exe` files count; their
+//!   game folder (the folder right inside the watched one) is linked once it
+//!   has been quiet for [`QUIET`] (an extraction is done). Not paused while a
+//!   game runs: it walks one game folder at most.
+//! - **Periodic scan** (`intervalMinutes`, 60 by default, and once shortly
+//!   after start): lists the watched folders and walks only the new or
+//!   changed ones (`hydra_core::auto_scan::plan`).
+//! - **Uninstall check** (`uninstallMinutes`, 30 by default): clears the
+//!   executables that are gone.
+//! - **Emergency scan**: when the system's notification buffer overflowed,
+//!   the whole watched folder is walked once.
+//!
+//! While a game runs, the periodic scan, the uninstall check and the
+//! emergency scan wait until it closes. The process watcher (hydra-launch)
+//! is separate and always on: it links a game when it runs.
+//! Everything is silent: no notifications, the library just reloads.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use hydra_core::auto_scan::{self, Settings};
+use notify::{EventKind, RecursiveMode, Watcher};
+
+use crate::{app, ui_thread};
+
+/// How often the scheduler wakes up (it only compares times then).
+const TICK: Duration = Duration::from_secs(15);
+/// How long a game folder has to be quiet before it is linked.
+const QUIET: Duration = Duration::from_secs(60);
+/// The first periodic scan after start (the app has settled by then).
+const STARTUP_DELAY: Duration = Duration::from_secs(90);
+
+#[derive(Default)]
+struct State {
+    /// Game folders with a new `.exe`, and when they last changed.
+    pending: HashMap<PathBuf, Instant>,
+    /// Watched folders whose notifications overflowed: walked whole.
+    dirty: HashSet<PathBuf>,
+    /// The folders being watched, as the settings listed them.
+    watched: Vec<PathBuf>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static WATCHER: Mutex<Option<notify::RecommendedWatcher>> = Mutex::new(None);
+static STARTED: OnceLock<()> = OnceLock::new();
+
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(State::default))
+}
+
+/// The settings now, from the preferences (the downloads folder is the
+/// default folder list).
+pub fn settings() -> Settings {
+    let prefs = super::prefs::get();
+    let downloads = prefs
+        .get("downloadsPath")
+        .and_then(serde_json::Value::as_str)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(super::prefs::default_downloads_path);
+    Settings::from_prefs(&prefs, Some(&downloads))
+}
+
+/// Starts the scheduler thread, once.
+pub fn init() {
+    if hydra_core::test_mode::block("auto scan") {
+        return;
+    }
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("auto-scan".into())
+        .spawn(run);
+}
+
+fn run() {
+    let started = Instant::now();
+    let mut next_scan = started + STARTUP_DELAY;
+    let mut next_uninstall: Option<Instant> = None;
+    let mut last = (0u64, 0u64);
+    loop {
+        std::thread::sleep(TICK);
+        let settings = settings();
+        if !settings.enabled {
+            stop_watching();
+            continue;
+        }
+        watch(&settings.folders);
+        let now = Instant::now();
+        // a changed interval applies from now
+        if last != (settings.interval_minutes, settings.uninstall_minutes) {
+            if last.0 != 0 {
+                next_scan = next_scan.min(now + minutes(settings.interval_minutes));
+            }
+            next_uninstall = Some(now + minutes(settings.uninstall_minutes));
+            last = (settings.interval_minutes, settings.uninstall_minutes);
+        }
+
+        // new executables whose folder went quiet: never paused
+        let settled = take_settled(now);
+        if !settled.is_empty() {
+            link(&settled);
+        }
+
+        // the rest waits while a game runs, and runs once it closes
+        if !super::games::running_keys().is_empty() {
+            continue;
+        }
+        let dirty = with_state(|s| std::mem::take(&mut s.dirty));
+        if !dirty.is_empty() {
+            log::info!("[AutoScan] notifications overflowed: walking {dirty:?}");
+            link(&dirty.into_iter().collect::<Vec<_>>());
+        }
+        if now >= next_scan {
+            periodic(&settings.folders);
+            next_scan = Instant::now() + minutes(settings.interval_minutes);
+        }
+        if next_uninstall.is_some_and(|at| now >= at) {
+            if auto_scan::clear_missing(&app::db()) > 0 {
+                ui_thread::invoke(crate::shell::reload_library);
+            }
+            next_uninstall = Some(Instant::now() + minutes(settings.uninstall_minutes));
+        }
+    }
+}
+
+fn minutes(m: u64) -> Duration {
+    Duration::from_secs(m * 60)
+}
+
+/// The periodic scan: only the new or changed folders.
+fn periodic(roots: &[PathBuf]) {
+    let db = app::db();
+    let (walk, index) = auto_scan::plan(&db, roots);
+    if walk.is_empty() {
+        auto_scan::save_state(&db, &index);
+        return;
+    }
+    // the index is saved only after a scan that worked, so a failed one
+    // (no API) walks the same folders next time
+    if link(&walk) {
+        auto_scan::save_state(&db, &index);
+    }
+}
+
+/// Links library games found in `folders`; true when the scan ran.
+fn link(folders: &[PathBuf]) -> bool {
+    let (db, api) = (app::db(), app::api());
+    match auto_scan::link(&db, &api, folders, &AtomicBool::new(false)) {
+        Ok(linked) => {
+            if !linked.is_empty() {
+                super::achievements::after_scan(&linked, &[]);
+                ui_thread::invoke(crate::shell::reload_library);
+            }
+            true
+        }
+        Err(e) => {
+            log::warn!("[AutoScan] scan failed: {e}");
+            false
+        }
+    }
+}
+
+/// The game folders that have been quiet long enough, taken out.
+fn take_settled(now: Instant) -> Vec<PathBuf> {
+    with_state(|s| {
+        let settled: Vec<PathBuf> = s
+            .pending
+            .iter()
+            .filter(|(_, at)| now.duration_since(**at) >= QUIET)
+            .map(|(p, _)| p.clone())
+            .collect();
+        for path in &settled {
+            s.pending.remove(path);
+        }
+        settled
+    })
+}
+
+fn stop_watching() {
+    *WATCHER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    with_state(|s| {
+        s.watched.clear();
+        s.pending.clear();
+        s.dirty.clear();
+    });
+}
+
+/// Watches `folders` (recursively), replacing the watch when the list
+/// changed. A folder that isn't there (an unplugged drive) is skipped and
+/// tried again when the list changes or the app restarts.
+fn watch(folders: &[PathBuf]) {
+    if with_state(|s| s.watched == folders) {
+        return;
+    }
+    let mut watcher = match notify::recommended_watcher(on_event) {
+        Ok(w) => w,
+        Err(e) => {
+            log::warn!("[AutoScan] folder notifications unavailable: {e}");
+            with_state(|s| s.watched = folders.to_vec());
+            return;
+        }
+    };
+    for folder in folders {
+        if let Err(e) = watcher.watch(folder, RecursiveMode::Recursive) {
+            log::warn!("[AutoScan] can't watch {}: {e}", folder.display());
+        }
+    }
+    *WATCHER.lock().unwrap_or_else(|e| e.into_inner()) = Some(watcher);
+    with_state(|s| {
+        s.watched = folders.to_vec();
+        s.pending
+            .retain(|p, _| folders.iter().any(|f| p.starts_with(f)));
+    });
+    log::info!("[AutoScan] watching {folders:?}");
+}
+
+/// The notifications' thread: only bookkeeping here, no disk access.
+fn on_event(result: notify::Result<notify::Event>) {
+    let event = match result {
+        Ok(event) => event,
+        Err(e) => {
+            // a lost notification (overflow): walk everything once
+            log::warn!("[AutoScan] notification error: {e}");
+            with_state(|s| s.dirty.extend(s.watched.iter().cloned()));
+            return;
+        }
+    };
+    if event.need_rescan() {
+        with_state(|s| s.dirty.extend(s.watched.iter().cloned()));
+        return;
+    }
+    if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
+        return;
+    }
+    let now = Instant::now();
+    with_state(|s| {
+        for path in &event.paths {
+            if !is_exe(path) {
+                continue;
+            }
+            if let Some(folder) = game_folder(&s.watched, path) {
+                s.pending.insert(folder, now);
+            }
+        }
+        // the folder is still being written: its quiet time starts over
+        for path in &event.paths {
+            if let Some(folder) = game_folder(&s.watched, path)
+                && let Some(at) = s.pending.get_mut(&folder)
+            {
+                *at = now;
+            }
+        }
+    });
+}
+
+fn is_exe(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+}
+
+/// The folder right inside the watched folder that holds `path` (the game's
+/// install folder). A file right in the watched folder (a downloaded
+/// installer) is no game folder: the periodic scan covers it.
+fn game_folder(watched: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    let root = watched.iter().find(|r| path.starts_with(r))?;
+    let rest = path.strip_prefix(root).ok()?;
+    let mut parts = rest.components();
+    let first = parts.next()?;
+    parts.next()?;
+    Some(root.join(first))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_game_folder_is_the_one_inside_the_watched_folder() {
+        let watched = vec![PathBuf::from("/games")];
+        assert_eq!(
+            game_folder(&watched, Path::new("/games/Silksong/bin/game.exe")),
+            Some(PathBuf::from("/games/Silksong"))
+        );
+        assert_eq!(game_folder(&watched, Path::new("/games/setup.exe")), None);
+        assert_eq!(game_folder(&watched, Path::new("/other/a.exe")), None);
+    }
+
+    #[test]
+    fn a_new_executable_marks_its_game_folder() {
+        let root =
+            std::env::temp_dir().join(format!("hydra-auto-scan-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Game/bin")).unwrap();
+        let root = root.canonicalize().unwrap();
+        watch(std::slice::from_ref(&root));
+        std::fs::write(root.join("Game/bin/data.pak"), b"x").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            with_state(|s| s.pending.is_empty()),
+            "only .exe files count"
+        );
+        std::fs::write(root.join("Game/bin/game.exe"), b"x").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while with_state(|s| s.pending.is_empty()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(with_state(|s| s.pending.contains_key(&root.join("Game"))));
+        // not settled before the quiet time
+        assert!(take_settled(Instant::now()).is_empty());
+        assert_eq!(
+            take_settled(Instant::now() + QUIET),
+            vec![root.join("Game")]
+        );
+        stop_watching();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_executables_count() {
+        assert!(is_exe(Path::new("/g/Game.EXE")));
+        assert!(!is_exe(Path::new("/g/data.pak")));
+    }
+}

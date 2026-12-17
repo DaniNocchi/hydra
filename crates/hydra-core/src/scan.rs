@@ -756,8 +756,46 @@ pub(crate) fn executable_gone(path: &str, steam_libraries: &[PathBuf]) -> bool {
     std::fs::read_dir(ancestor).is_ok_and(|mut e| e.next().is_some())
 }
 
+/// autoscan fork: the library games (stored, not deleted, not custom), as
+/// the scan reads them.
+fn library_games(db: &Db) -> Vec<(String, Obj)> {
+    db.entries::<Obj>(keys::GAMES)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, g)| {
+            g.get("isDeleted").and_then(Value::as_bool) == Some(false)
+                && g.get("shop").and_then(Value::as_str) != Some("custom")
+        })
+        .collect()
+}
+
+/// autoscan fork: the keys of the library games without an executable,
+/// sorted: the games a scan could link.
+pub fn unlinked_keys(db: &Db) -> Vec<String> {
+    let mut keys: Vec<String> = library_games(db)
+        .into_iter()
+        .filter(|(_, g)| str_of(g, "executablePath").is_none())
+        .map(|(key, _)| key)
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// autoscan fork: a library game has no executable yet, so a scan could
+/// link one (else the automatic scan skips walking the folders).
+pub fn library_needs_links(db: &Db) -> bool {
+    !unlinked_keys(db).is_empty()
+}
+
+/// autoscan fork: the uninstall check: clears the executables that are
+/// gone. Returns how many were cleared.
+pub fn clear_missing_executables(db: &Db) -> usize {
+    let mut games = library_games(db);
+    clear_missing(db, &mut games)
+}
+
 /// Clears the executables that are gone (not custom or classics games).
-fn clear_missing(db: &Db, games: &mut [(String, Obj)]) {
+fn clear_missing(db: &Db, games: &mut [(String, Obj)]) -> usize {
     let libraries = steam_apps::steam_location()
         .map(|s| steam_apps::library_folders(&s))
         .unwrap_or_default();
@@ -791,6 +829,7 @@ fn clear_missing(db: &Db, games: &mut [(String, Obj)]) {
     if cleared > 0 {
         log::info!("[ScanInstalledGames] Cleared {cleared} missing executables");
     }
+    cleared
 }
 
 /// The installed-games scan.
@@ -825,15 +864,7 @@ pub fn run(
     directories.extend(additional.iter().cloned());
 
     // The library: stored, not deleted, not custom; missing executables cleared.
-    let mut games: Vec<(String, Obj)> = db
-        .entries::<Obj>(keys::GAMES)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, g)| {
-            g.get("isDeleted").and_then(Value::as_bool) == Some(false)
-                && g.get("shop").and_then(Value::as_str) != Some("custom")
-        })
-        .collect();
+    let mut games: Vec<(String, Obj)> = library_games(db);
     clear_missing(db, &mut games);
 
     // Link library games without an executable.

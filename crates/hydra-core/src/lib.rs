@@ -60,6 +60,8 @@ pub mod rich_text;
 pub mod rival;
 pub mod save_gate;
 pub mod scan;
+// autoscan fork
+pub mod auto_scan;
 pub mod screenshots;
 pub mod social;
 pub mod souvenir_sync;
