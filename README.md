@@ -41,8 +41,8 @@ Settings live in **Settings → Auto Scan**:
 | Turn on auto scan | Off | Everything below works only when it's on |
 | Ask before adding new games | On | Off: adds and notifies |
 | Watched folders | Your downloads folder | **Add folder** / **Remove** |
-| Scan interval | 60 min | 10 to 1440 |
-| Uninstalled games check | 30 min | 10 to 1440 |
+| Scan interval | 60 min | 5 to 1440 |
+| Uninstalled games check | 30 min | 5 to 1440 |
 
 ### Updates through the Patch button
 

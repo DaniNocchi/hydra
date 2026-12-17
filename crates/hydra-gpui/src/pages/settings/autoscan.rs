@@ -24,6 +24,9 @@ pub(crate) struct State {
     pub error: Option<SharedString>,
     /// The typing debounce: only the newest change saves.
     pub generation: u64,
+    /// A minutes field holds a value that won't be saved: (interval,
+    /// uninstall check).
+    pub invalid: (bool, bool),
 }
 
 impl SettingsPage {
@@ -112,7 +115,19 @@ impl SettingsPage {
         };
         let text = field.read(cx).as_str().to_string();
         let mut s = settings();
-        if let Some(minutes) = auto_scan::parse_minutes(&text) {
+        let parsed = auto_scan::parse_minutes(&text);
+        // the warning shows while the typed value is out of range
+        let invalid = parsed.is_none() && !revert;
+        let flag = if uninstall {
+            &mut self.auto_scan.invalid.1
+        } else {
+            &mut self.auto_scan.invalid.0
+        };
+        if *flag != invalid {
+            *flag = invalid;
+            cx.notify();
+        }
+        if let Some(minutes) = parsed {
             let stored = if uninstall {
                 &mut s.uninstall_minutes
             } else {
@@ -278,20 +293,29 @@ impl SettingsPage {
             );
         }
 
-        let range = |default: u64| {
-            tr_with(
+        let range = |default: u64, invalid: bool| {
+            if invalid {
+                return div()
+                    .text_size(px(11.67))
+                    .text_color(hex(theme::ERROR))
+                    .child(tr_with(
+                        "settings.auto_scan_minutes_invalid",
+                        &[
+                            ("min", auto_scan::MIN_MINUTES.to_string().into()),
+                            ("max", auto_scan::MAX_MINUTES.to_string().into()),
+                        ],
+                    ));
+            }
+            field_hint(tr_with(
                 "settings.auto_scan_minutes_hint",
-                &[
-                    ("min", auto_scan::MIN_MINUTES.to_string().into()),
-                    ("max", auto_scan::MAX_MINUTES.to_string().into()),
-                    ("default", default.to_string().into()),
-                ],
-            )
+                &[("default", default.to_string().into())],
+            ))
         };
         let minutes = |id: &'static str,
                        label: SharedString,
                        state: &gpui::Entity<gpui_elements::editable_text::EditableTextState>,
-                       default: u64| {
+                       default: u64,
+                       invalid: bool| {
             // off: the value in a box that can't be edited
             let control = if off {
                 super::path_box(state.read(cx).as_str().to_string()).into_any_element()
@@ -304,7 +328,7 @@ impl SettingsPage {
                 )
                 .into_any_element()
             };
-            hinted_field(label, control, field_hint(range(default)), None)
+            hinted_field(label, control, range(default, invalid && !off), None)
         };
 
         div()
@@ -328,12 +352,14 @@ impl SettingsPage {
                             tr("settings.auto_scan_interval"),
                             &self.scan_interval,
                             auto_scan::DEFAULT_INTERVAL_MINUTES,
+                            self.auto_scan.invalid.0,
                         ))
                         .child(minutes(
                             "auto-scan-uninstall",
                             tr("settings.auto_scan_uninstall"),
                             &self.scan_uninstall,
                             auto_scan::DEFAULT_UNINSTALL_MINUTES,
+                            self.auto_scan.invalid.1,
                         )),
                 ),
             )

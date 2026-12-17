@@ -40,7 +40,7 @@ pub const DECLINED_KEY: &str = "autoScanDeclined";
 pub const DEFAULT_INTERVAL_MINUTES: u64 = 60;
 pub const DEFAULT_UNINSTALL_MINUTES: u64 = 30;
 /// Below this, a scan would run so often it costs more than it finds.
-pub const MIN_MINUTES: u64 = 10;
+pub const MIN_MINUTES: u64 = 5;
 /// A day.
 pub const MAX_MINUTES: u64 = 1440;
 
@@ -491,7 +491,8 @@ mod tests {
     fn typed_minutes() {
         assert_eq!(parse_minutes(" 60 "), Some(60));
         assert_eq!(parse_minutes("0"), None);
-        assert_eq!(parse_minutes("9"), None);
+        assert_eq!(parse_minutes("4"), None);
+        assert_eq!(parse_minutes("5"), Some(5));
         assert_eq!(parse_minutes("1441"), None);
         assert_eq!(parse_minutes("abc"), None);
         assert_eq!(parse_minutes("-5"), None);
