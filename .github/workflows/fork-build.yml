@@ -5,9 +5,9 @@ name: Fork build (autoscan)
 # (latest.yml) and its Ed25519 signature (latest.yml.sig).
 #
 # Settings this needs (Settings > Secrets and variables > Actions):
-# - Variables: MAIN_VITE_API_URL, MAIN_VITE_AUTH_URL, MAIN_VITE_CHECKOUT_URL
-#   (the Hydra API, auth and checkout sites) and HYDRA_UPDATE_PUBLIC_KEY
-#   (base64 of the raw 32-byte Ed25519 public key).
+# - Variable HYDRA_UPDATE_PUBLIC_KEY (base64 of the raw 32-byte Ed25519
+#   public key). MAIN_VITE_API_URL, MAIN_VITE_AUTH_URL and
+#   MAIN_VITE_CHECKOUT_URL are optional: they default to Hydra's public sites.
 # - Secret: FORK_SIGNING_KEY (the matching Ed25519 private key, PEM).
 # No analytics settings: the fork sends none.
 
@@ -148,9 +148,9 @@ jobs:
 
       - name: Build and package
         env:
-          MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL }}
-          MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL }}
-          MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL }}
+          MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL || 'https://api.hydralauncher.gg' }}
+          MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL || 'https://auth.hydralauncher.gg' }}
+          MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL || 'https://checkout.hydralauncher.gg' }}
           HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
           # the fork's own releases: the app reads latest.yml from here
           HYDRA_UPDATE_FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download
@@ -158,10 +158,10 @@ jobs:
           HYDRA_FORK_BUILD: ${{ needs.version.outputs.build }}
           TEST_BUILD: ${{ github.event_name == 'push' }}
         run: |
-          # a build without the key would refuse every update; without the
-          # API it couldn't sign in (a test build may lack them)
+          # a build without the key would refuse every update (a test build
+          # may lack it)
           if ($env:TEST_BUILD -ne "true") {
-          foreach ($name in "HYDRA_UPDATE_PUBLIC_KEY", "MAIN_VITE_API_URL", "MAIN_VITE_AUTH_URL", "MAIN_VITE_CHECKOUT_URL") {
+          foreach ($name in "HYDRA_UPDATE_PUBLIC_KEY") {
             if (-not [Environment]::GetEnvironmentVariable($name)) {
               Write-Output "::error::the $name variable isn't set (Settings > Secrets and variables > Actions > Variables)"
               exit 1
