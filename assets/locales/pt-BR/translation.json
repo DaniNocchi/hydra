@@ -294,7 +294,10 @@
     "back": "Voltar",
     "forward": "Avançar",
     "add_game": "Adicionar jogo",
-    "clear_search": "Limpar busca"
+    "clear_search": "Limpar busca",
+    "update_patch_available": "Patch disponível",
+    "update_patch_short": "Patch",
+    "update_click_to_patch": "Clique pra baixar e aplicar"
   },
   "bottom_panel": {
     "reconnecting": "Reconectando {{title}}…",

@@ -68,14 +68,13 @@ impl Config {
             "HYDRA_UPDATE_RELEASES_URL",
             env!("HYDRA_BUILD_HYDRA_UPDATE_RELEASES_URL"),
         );
+        // autoscan fork: hydra-api's release feed is off unless asked for at
+        // run time. It serves the official builds, which would replace this
+        // fork; the fork updates from its own GitHub releases (`feed_url`).
         let releases_feed = match std::env::var("HYDRA_UPDATE_RELEASES_FEED") {
             Ok(url) if url.trim() == "off" => None,
             Ok(url) if !url.trim().is_empty() => Some(url.trim().to_string()),
-            _ => {
-                let api = hydra_core::config::api_url();
-                let api = api.trim().trim_end_matches('/');
-                (!api.is_empty()).then(|| format!("{api}/neo/releases"))
-            }
+            _ => None,
         };
         Ok(Config {
             releases_feed,
@@ -110,6 +109,20 @@ pub fn channel_file() -> &'static str {
     } else {
         "latest-linux.yml"
     }
+}
+
+/// autoscan fork: the version the updater compares, `<VERSION>+autoscan.<n>`
+/// (`n`: the build's `HYDRA_FORK_BUILD`, 0 for a local build). Semver
+/// orders build metadata after the rest, so a newer fork build of the same
+/// upstream version is still newer, and a newer upstream version wins.
+pub fn fork_version(app_version: &str) -> String {
+    let build = env!("HYDRA_BUILD_HYDRA_FORK_BUILD").trim();
+    let build = if build.chars().all(|c| c.is_ascii_digit()) && !build.is_empty() {
+        build
+    } else {
+        "0"
+    };
+    format!("{}+autoscan.{build}", app_version.trim())
 }
 
 /// How this copy of the app can be updated.
@@ -239,12 +252,16 @@ pub fn check(
         .feed_url
         .as_deref()
         .ok_or_else(|| "no update feed configured".to_string())?;
+    // autoscan fork: never an unsigned update, so only the fork's own
+    // releases (signed by its workflow) install.
+    let key = config
+        .public_key
+        .as_ref()
+        .ok_or_else(|| "no update public key in this build: updates are refused".to_string())?;
     let info_url = manifest::resolve(feed, channel_file());
     let bytes = download::fetch(client, &info_url)?;
-    if let Some(key) = &config.public_key {
-        let signature = download::fetch(client, &format!("{info_url}.sig"))?;
-        verify::check_signature(&bytes, &String::from_utf8_lossy(&signature), key)?;
-    }
+    let signature = download::fetch(client, &format!("{info_url}.sig"))?;
+    verify::check_signature(&bytes, &String::from_utf8_lossy(&signature), key)?;
     let text = String::from_utf8(bytes).map_err(|_| "update info is not UTF-8".to_string())?;
     let info = manifest::parse(&text)?;
     if !manifest::is_newer(&info.version, current_version) {
@@ -271,4 +288,14 @@ pub fn check(
         file_name,
         info,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fork_version_is_semver() {
+        let version = super::fork_version("5.0.2");
+        assert!(version.starts_with("5.0.2+autoscan."));
+        assert!(crate::manifest::version(&version).is_some());
+    }
 }

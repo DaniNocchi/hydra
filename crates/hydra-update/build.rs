@@ -13,6 +13,9 @@ const KEYS: &[&str] = &[
     "HYDRA_UPDATE_PUBLIC_KEY",
     // the page the "manual only" card opens (else derived from a GitHub feed)
     "HYDRA_UPDATE_RELEASES_URL",
+    // autoscan fork: the fork's build number (the workflow's run number),
+    // appended to the version as `+autoscan.<n>` so the fork's releases sort
+    "HYDRA_FORK_BUILD",
 ];
 
 fn main() {

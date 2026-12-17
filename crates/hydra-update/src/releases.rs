@@ -111,7 +111,8 @@ pub const SCHEMA: u32 = 1;
 pub fn open(signed: &Signed, key: Option<&[u8]>) -> Result<Manifest, String> {
     match key {
         Some(key) => verify::check_signature(signed.manifest.as_bytes(), &signed.signature, key)?,
-        None => log::warn!("Auto-update: no public key in this build, the manifest isn't verified"),
+        // autoscan fork: an unverified manifest is refused
+        None => return Err("no update public key in this build: updates are refused".into()),
     }
     let manifest: Manifest = serde_json::from_str(&signed.manifest)
         .map_err(|e| format!("invalid release manifest: {e}"))?;

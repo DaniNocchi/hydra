@@ -92,6 +92,8 @@ enum Kind {
     Downloading,
     Ready,
     Manual,
+    /// autoscan fork: a fork build to patch to, on press
+    Available,
     Failed,
 }
 
@@ -101,6 +103,7 @@ fn kind_of(phase: &Phase) -> Kind {
         Phase::Downloading { .. } => Kind::Downloading,
         Phase::Ready { .. } => Kind::Ready,
         Phase::Manual { .. } => Kind::Manual,
+        Phase::Available { .. } => Kind::Available,
         Phase::Failed { .. } => Kind::Failed,
     }
 }
@@ -311,6 +314,14 @@ fn texts(phase: &Phase) -> Option<Texts> {
                 tr("header.update_opens_download"),
             ),
         },
+        Phase::Available { version } => Texts {
+            full: tr("header.update_patch_available"),
+            short: tr("header.update_patch_short"),
+            tip: join(
+                with_version("header.update_version", version),
+                tr("header.update_click_to_patch"),
+            ),
+        },
         Phase::Failed { version } => Texts {
             full: tr("header.update_failed"),
             short: tr("header.update_failed_short"),
@@ -422,6 +433,10 @@ fn layer(
             row.child(glyph("link-external-12", hex(theme::SUBTLE))),
             theme::BODY,
         ),
+        Kind::Available => label(
+            row.child(glyph("arrow-down-16", hex(theme::SUBTLE))),
+            theme::BODY,
+        ),
         Kind::Failed => label(
             row.child(glyph("alert-12", hex(theme::SUBTLE))),
             theme::BODY,
@@ -528,7 +543,10 @@ impl Render for UpdateIndicator {
         }
         let callout_open = update_callout::is_open(cx);
 
-        let clickable = matches!(self.shown, Kind::Ready | Kind::Manual | Kind::Failed);
+        let clickable = matches!(
+            self.shown,
+            Kind::Ready | Kind::Manual | Kind::Available | Kind::Failed
+        );
         let mut button = div()
             .id("update-indicator")
             .relative()
@@ -605,6 +623,7 @@ impl Render for UpdateIndicator {
         let button = button.on_click(cx.listener(|this, _, _, cx| match this.shown {
             Kind::Ready => app_update::restart(cx),
             Kind::Manual => app_update::open_release_page(cx),
+            Kind::Available => app_update::apply_patch(cx),
             Kind::Failed => app_update::try_again(cx),
             _ => {}
         }));

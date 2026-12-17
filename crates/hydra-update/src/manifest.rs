@@ -132,3 +132,23 @@ pub fn safe_file_name(url: &str, fallback_ext: &str) -> String {
         format!("update.{fallback_ext}")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_newer;
+
+    // autoscan fork: the fork's versions are `<upstream>+autoscan.<build>`
+    #[test]
+    fn fork_builds_sort_by_build_number() {
+        assert!(is_newer("5.0.2+autoscan.8", "5.0.2+autoscan.7"));
+        assert!(is_newer("5.0.2+autoscan.10", "5.0.2+autoscan.9"));
+        assert!(!is_newer("5.0.2+autoscan.7", "5.0.2+autoscan.7"));
+        assert!(!is_newer("5.0.2+autoscan.6", "5.0.2+autoscan.7"));
+    }
+
+    #[test]
+    fn a_newer_upstream_version_wins() {
+        assert!(is_newer("5.0.3+autoscan.1", "5.0.2+autoscan.40"));
+        assert!(!is_newer("5.0.2+autoscan.40", "5.0.3+autoscan.1"));
+    }
+}

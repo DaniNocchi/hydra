@@ -297,7 +297,10 @@
     "back": "Back",
     "forward": "Forward",
     "add_game": "Add game",
-    "clear_search": "Clear search"
+    "clear_search": "Clear search",
+    "update_patch_available": "Patch available",
+    "update_patch_short": "Patch",
+    "update_click_to_patch": "Click to download and apply"
   },
   "bottom_panel": {
     "reconnecting": "Reconnecting {{title}}…",
