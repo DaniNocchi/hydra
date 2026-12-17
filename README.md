@@ -7,7 +7,7 @@
 <p><strong>An unofficial fork of <a href="https://github.com/hydralauncher/hydra">Hydra Launcher</a> that finds your games' executables on its own.</strong></p>
 
 [![release](https://img.shields.io/github/v/release/DaniNocchi/hydra?label=fork%20release)](https://github.com/DaniNocchi/hydra/releases)
-[![upstream](https://img.shields.io/github/v/release/hydralauncher/hydra?label=upstream)](https://github.com/hydralauncher/hydra/releases)
+[![upstream](https://img.shields.io/github/v/tag/hydralauncher/hydra?sort=semver&label=upstream)](https://github.com/hydralauncher/hydra/tags)
 
 </div>
 
