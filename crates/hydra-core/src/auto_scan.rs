@@ -311,6 +311,19 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// An absolute path on this system (Windows needs a drive).
+    fn abs(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_string()
+        }
+    }
+
+    fn abs_path(path: &str) -> PathBuf {
+        PathBuf::from(abs(path))
+    }
+
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "hydra-auto-scan-{name}-{}-{}",
@@ -327,9 +340,10 @@ mod tests {
     #[test]
     fn defaults_without_settings() {
         let prefs = Map::new();
-        let s = Settings::from_prefs(&prefs, Some("/games"));
+        let games = abs("/games");
+        let s = Settings::from_prefs(&prefs, Some(&games));
         assert!(s.enabled);
-        assert_eq!(s.folders, vec![PathBuf::from("/games")]);
+        assert_eq!(s.folders, vec![abs_path("/games")]);
         assert_eq!(s.interval_minutes, 60);
         assert_eq!(s.uninstall_minutes, 30);
     }
@@ -338,18 +352,19 @@ mod tests {
     fn settings_are_cleaned() {
         let prefs = json!({ "autoScan": {
             "enabled": false,
-            "folders": ["/a", "relative", "", "/a", "/b"],
+            "folders": [abs("/a"), "relative", "", abs("/a"), abs("/b")],
             "intervalMinutes": 0,
             "uninstallMinutes": "45",
         }});
-        let s = Settings::from_prefs(prefs.as_object().unwrap(), Some("/games"));
+        let games = abs("/games");
+        let s = Settings::from_prefs(prefs.as_object().unwrap(), Some(&games));
         assert!(!s.enabled);
-        assert_eq!(s.folders, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert_eq!(s.folders, vec![abs_path("/a"), abs_path("/b")]);
         assert_eq!(s.interval_minutes, MIN_MINUTES);
         assert_eq!(s.uninstall_minutes, 45);
         // an emptied list stays empty
         let prefs = json!({ "autoScan": { "folders": [] } });
-        let s = Settings::from_prefs(prefs.as_object().unwrap(), Some("/games"));
+        let s = Settings::from_prefs(prefs.as_object().unwrap(), Some(&games));
         assert!(s.folders.is_empty());
     }
 
@@ -365,12 +380,16 @@ mod tests {
 
     #[test]
     fn folders_that_overlap_are_refused() {
-        let folders = vec![PathBuf::from("/games")];
-        assert!(!can_add(&folders, Path::new("/games")));
-        assert!(!can_add(&folders, Path::new("/games/sub")));
-        assert!(!can_add(&folders, Path::new("/")));
+        let folders = vec![abs_path("/games")];
+        assert!(!can_add(&folders, &abs_path("/games")));
+        assert!(!can_add(&folders, &abs_path("/games/sub")));
+        assert!(!can_add(&folders, &abs_path("/")));
         assert!(!can_add(&folders, Path::new("relative")));
-        assert!(can_add(&folders, Path::new("/games2")));
+        assert!(can_add(&folders, &abs_path("/games2")));
+        // Windows paths compare without case
+        if cfg!(windows) {
+            assert!(!can_add(&folders, Path::new(r"c:\GAMES")));
+        }
     }
 
     #[test]
@@ -427,6 +446,65 @@ mod tests {
         std::fs::create_dir(root.join("Fresh")).unwrap();
         let (walk, _) = plan(&db, &roots);
         assert_eq!(walk, vec![root.join("Fresh")]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The whole path: a library game without an executable gets the one
+    /// installed in a watched folder; a game outside the library is never
+    /// added; the uninstall check clears it once it's gone.
+    #[test]
+    fn links_library_games_and_clears_uninstalled_ones() {
+        let base = temp("link");
+        let root = base.join("Games");
+        let exe = root.join("Silksong").join("Hollow Knight Silksong.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"x").unwrap();
+        // another game's executable, not in the library
+        std::fs::create_dir_all(root.join("Other")).unwrap();
+        std::fs::write(root.join("Other").join("Other.exe"), b"x").unwrap();
+        let db = Arc::new(Db::open(base.join("db")).unwrap());
+        db.put_in(
+            hydra_db::keys::GAMES,
+            "steam:1030300",
+            &json!({ "title": "Hollow Knight: Silksong", "shop": "steam",
+                     "objectId": "1030300", "isDeleted": false }),
+        )
+        .unwrap();
+        // the names the API gives for the library's games
+        crate::executables::remember_library(&[json!({
+            "shop": "steam", "objectId": "1030300",
+            "executables": {
+                "windows": [{ "exe": "Hollow Knight Silksong.exe" }],
+                "linux": [{ "exe": "Hollow Knight Silksong.exe" }],
+            }
+        })]);
+        // as the app does at start (reqwest is built without a provider)
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let api = Arc::new(HydraApi::new(db.clone(), reqwest::blocking::Client::new()));
+        let roots = vec![root.clone()];
+        let (walk, index) = plan(&db, &roots);
+        assert_eq!(walk, roots);
+        let linked = link(&db, &api, &walk, &AtomicBool::new(false)).unwrap();
+        assert_eq!(linked.len(), 1);
+        save_state(&db, &index);
+        let game: Value = db.get_in(hydra_db::keys::GAMES, "steam:1030300").unwrap();
+        let path = game["executablePath"].as_str().unwrap();
+        assert!(path.ends_with("Hollow Knight Silksong.exe"), "{path}");
+        assert_eq!(
+            db.entries::<Value>(hydra_db::keys::GAMES).unwrap().len(),
+            1,
+            "nothing added"
+        );
+        // everything linked: the next scan walks nothing
+        let (walk, _) = plan(&db, &roots);
+        assert!(walk.is_empty());
+        // uninstalled: the check clears it
+        std::fs::remove_dir_all(root.join("Silksong")).unwrap();
+        assert_eq!(clear_missing(&db), 1);
+        let game: Value = db.get_in(hydra_db::keys::GAMES, "steam:1030300").unwrap();
+        assert!(game["executablePath"].is_null());
+        drop(api);
         drop(db);
         let _ = std::fs::remove_dir_all(&base);
     }

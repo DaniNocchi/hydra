@@ -22,6 +22,8 @@ use crate::ui_thread;
 pub(crate) struct State {
     /// Why the last picked folder wasn't added.
     pub error: Option<SharedString>,
+    /// The typing debounce: only the newest change saves.
+    pub generation: u64,
 }
 
 impl SettingsPage {
@@ -69,9 +71,32 @@ impl SettingsPage {
         );
     }
 
+    /// Typing in a minutes field: a valid value is saved once the typing
+    /// pauses (the field keeps whatever was typed until it loses focus).
+    pub(super) fn auto_scan_debounce_minutes(&mut self, uninstall: bool, cx: &mut Context<Self>) {
+        self.auto_scan.generation += 1;
+        let generation = self.auto_scan.generation;
+        cx.spawn(async move |page, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(800))
+                .await;
+            let _ = page.update(cx, |page, cx| {
+                if page.auto_scan.generation == generation {
+                    page.auto_scan_apply_minutes(uninstall, false, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// A minutes field lost focus: a valid value is saved, anything else
     /// goes back to the stored one.
     pub(super) fn auto_scan_commit_minutes(&mut self, uninstall: bool, cx: &mut Context<Self>) {
+        self.auto_scan.generation += 1;
+        self.auto_scan_apply_minutes(uninstall, true, cx);
+    }
+
+    fn auto_scan_apply_minutes(&mut self, uninstall: bool, revert: bool, cx: &mut Context<Self>) {
         let field = if uninstall {
             self.scan_uninstall.clone()
         } else {
@@ -80,12 +105,18 @@ impl SettingsPage {
         let text = field.read(cx).as_str().to_string();
         let mut s = settings();
         if let Some(minutes) = auto_scan::parse_minutes(&text) {
-            if uninstall {
-                s.uninstall_minutes = minutes;
+            let stored = if uninstall {
+                &mut s.uninstall_minutes
             } else {
-                s.interval_minutes = minutes;
+                &mut s.interval_minutes
+            };
+            if *stored != minutes {
+                *stored = minutes;
+                self.auto_scan_save(&s, cx);
             }
-            self.auto_scan_save(&s, cx);
+        }
+        if !revert {
+            return;
         }
         let shown = if uninstall {
             s.uninstall_minutes
@@ -162,7 +193,7 @@ impl SettingsPage {
             );
         }
         folders = folders.child(
-            div().child(
+            div().flex().child(
                 button("auto-scan-add", ButtonTheme::Outline)
                     .small(true)
                     .glyph("plus", 14.)
@@ -196,7 +227,7 @@ impl SettingsPage {
             .flex_col()
             .gap(px(16.))
             .child(
-                group(tr("settings.auto_scan"))
+                group(tr("settings.auto_scan_general"))
                     .child(
                         checkbox(
                             "auto-scan-enabled",

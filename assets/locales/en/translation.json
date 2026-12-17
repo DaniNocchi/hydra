@@ -2260,6 +2260,7 @@
     "open_on_library_page": "Open Hydra on the Library page",
     "open_friends_panel_on_open": "Open the friends panel when Hydra opens",
     "auto_scan": "Auto Scan",
+    "auto_scan_general": "General",
     "auto_scan_enabled": "Turn on auto scan",
     "auto_scan_description": "Finds the executables of games already in your library. It never adds new games.",
     "auto_scan_folders": "Watched folders",

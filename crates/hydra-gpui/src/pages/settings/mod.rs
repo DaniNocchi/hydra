@@ -188,6 +188,19 @@ impl SettingsPage {
                 window,
                 |page: &mut SettingsPage, _, _, cx| page.auto_scan_commit_minutes(true, cx),
             ),
+            // ...and also a moment after typing stops
+            cx.subscribe(
+                &scan_interval,
+                |page: &mut SettingsPage, _, _: &TextChanged, cx| {
+                    page.auto_scan_debounce_minutes(false, cx)
+                },
+            ),
+            cx.subscribe(
+                &scan_uninstall,
+                |page: &mut SettingsPage, _, _: &TextChanged, cx| {
+                    page.auto_scan_debounce_minutes(true, cx)
+                },
+            ),
             // debounce(save, 1000) while typing; the URL also saves on blur
             cx.subscribe(
                 &manual_trackers,
