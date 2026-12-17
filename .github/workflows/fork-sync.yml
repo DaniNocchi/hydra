@@ -66,6 +66,8 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # the fork's README always wins (.gitattributes: README.md merge=ours)
+          git config merge.ours.driver true
           if ! git merge --no-edit "$tag" -m "Merge upstream $tag into $BRANCH"; then
             git diff --name-only --diff-filter=U | sed 's/^/::error::conflict: /'
             git merge --abort

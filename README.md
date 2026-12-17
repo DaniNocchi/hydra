@@ -1,95 +1,85 @@
 <div align="center">
 
-[<img src="resources/icon.png" width="144"/>](https://hydralauncher.gg)
+<img src="resources/icon.png" width="128"/>
 
-  <h1 align="center">Hydra Launcher</h1>
+<h1>Hydra Launcher: Auto Scan fork</h1>
 
-  <p align="center">
-    <strong>Hydra Launcher is a gaming platform created to be the single tool that you need in order to manage your gaming library, from PC games to the classics.</strong>
-  </p>
+<p><strong>An unofficial fork of <a href="https://github.com/hydralauncher/hydra">Hydra Launcher</a> that finds your games' executables on its own.</strong></p>
 
-[![build](https://img.shields.io/github/actions/workflow/status/hydralauncher/hydra/build.yml?branch=main)](https://github.com/hydralauncher/hydra/actions/workflows/build.yml)
-[![release](https://img.shields.io/github/v/release/hydralauncher/hydra)](https://github.com/hydralauncher/hydra/releases)
-
-![Hydra Launcher Home Page](docs/screenshot.png)
+[![release](https://img.shields.io/github/v/release/DaniNocchi/hydra?label=fork%20release)](https://github.com/DaniNocchi/hydra/releases)
+[![upstream](https://img.shields.io/github/v/release/hydralauncher/hydra?label=upstream)](https://github.com/hydralauncher/hydra/releases)
 
 </div>
 
-## Download
+> [!IMPORTANT]
+> This is **not** the official Hydra Launcher and is not made or supported by the Hydra team.
+> Please don't report bugs from this fork to them. For the official app, go to [hydralauncher.gg](https://hydralauncher.gg).
 
-Get Hydra for Windows and Linux at [hydralauncher.gg](https://hydralauncher.gg). There are no official macOS builds for now.
+## What this fork adds
 
-## Features
+Everything from the official Hydra stays the same. On top of it:
 
-### Library
+### Auto Scan
 
-- Add games you own, or any executable as a custom game, and organize them with collections, favorites and pins
-- Import your Steam library, playtime and achievements by connecting your Steam account
-- Link your Epic Games account to import, install and launch your Epic library
-- Scan your drives for games that are already installed
-- Track playtime for everything you launch through Hydra
-- Customize covers, heroes, logos and icons, or pick artwork from SteamGridDB
-- Create desktop and Steam shortcuts for any game
+Hydra's library can hold games that don't know where their executable is yet (you added the game, then installed or extracted it yourself). Auto Scan links those games to their `.exe` without you pressing **Scan** in the library.
 
-### Catalogue
+- **Only links games that are already in your library.** It never adds new games.
+- **Silent.** No notifications, no popups.
+- **Light on your PC.** It doesn't walk your drives on a timer. Instead it uses:
+  - **Folder notifications** from Windows: when a new `.exe` shows up in a watched folder, it waits until the folder has been quiet for 60 seconds (so a game still extracting isn't scanned half-way), then scans only that game's folder.
+  - **The process watcher**: when you start a game Hydra knows, it gets linked right away.
+  - **A periodic scan** (every 60 minutes by default) that only opens folders whose contents changed since last time, using an index of folder timestamps kept in Hydra's own database. Nothing is written into your game folders.
+  - **An uninstall check** (every 30 minutes by default) that clears the executable of games whose `.exe` is gone.
+- **Pauses while you play.** The periodic scan and the uninstall check wait until your game closes. The process watcher keeps running.
 
-- Navigate through a rich catalogue with a powerful suggestion algorithm
-- Discover new games that you haven't played before
-- Read and write reviews, unlocked once you have played a game for a while
-- See ProtonDB ratings on Linux before you install
+Settings live in **Settings → Auto Scan**:
 
-### Downloads
+| Setting | Default | Notes |
+| --- | --- | --- |
+| Turn on auto scan | On | |
+| Watched folders | Your downloads folder | `+ Add folder` / `−` to remove |
+| Scan interval | 60 min | 10 to 1440 |
+| Uninstalled games check | 30 min | 10 to 1440 |
 
-- Built-in download manager with a queue, pause and resume, seeding control and automatic extraction
-- Debrid service support for faster downloads
+### Updates through the Patch button
 
-### Hydra Classics
+The official updater is turned off. This fork updates only from **its own** [Releases](https://github.com/DaniNocchi/hydra/releases):
 
-- Point Hydra at your ROM folders and get a matched library with covers, metadata and one-click play
-- Works with DuckStation, PCSX2, RPCS3, shadPS4, PPSSPP, Dolphin and RetroArch, and can find or install them for you
-- Recomps: install community recompiled classics that run natively on PC, then point Hydra to your ROM and play
+- When a new fork build is out, a **Patch** button shows up in the title bar.
+- Nothing downloads until you click it.
+- Every update is checked against the fork's signing key. Unsigned or tampered updates are refused.
 
-### Achievements
+New official Hydra versions are merged into the fork automatically, built and released by GitHub Actions, so the fork follows upstream without anyone building it by hand.
 
-- Unlock achievements with in-game notifications and a custom unlock sound
-- Steam and Epic achievements merged into a single list per game
-- RetroAchievements integration for classic games, plus trophy tracking in RPCS3 and shadPS4
+## Install (Windows)
 
-### Hydra Cloud
+1. Download the latest `Hydra-Neo-...-windows-x64.zip` from [Releases](https://github.com/DaniNocchi/hydra/releases).
+2. Extract it anywhere, for example `C:\Games\HydraFork`.
+3. **Close the official Hydra first.** Both use the same data folder, so your library and settings carry over.
+4. Run `Hydra\Hydra Neo.exe`.
 
-- Save your game progress in the cloud, with automatic sync and conflict resolution
-- Cloud saves for emulator games, memory cards included
-- Save your achievements on the cloud, then show and compare them with other users
-- Souvenirs: a screenshot saved at the moment an achievement unlocks
-- Animated profile pictures and banners
+The fork's executable isn't code-signed with a paid certificate, so Windows SmartScreen will warn you the first time: click **More info → Run anyway**.
 
-### Social
+Only Windows builds are published. The code still builds on Linux; see [docs/development.md](docs/development.md).
 
-- Have a nice profile that shows what you are playing to your friends, with visibility controls
-- Add friends by friend code and chat with them without leaving the launcher
-- Capture screenshots with a hotkey or your gamepad, then share them on your profile
-- Climb the leaderboards for playtime, achievements, sessions and more
+## How the fork is built
 
-### Everything else
+| Workflow | What it does |
+| --- | --- |
+| [`fork-sync.yml`](.github/workflows/fork-sync.yml) | Every 6 hours, merges the newest official Hydra release into `autoscan`. Stops if there's a conflict. |
+| [`fork-build.yml`](.github/workflows/fork-build.yml) | Runs the tests, builds the Windows zip, signs the update feed and publishes a release named `v<version>-autoscan.<n>`. |
 
-- Big Picture mode for controller-first play on the TV or a handheld
-- Decky Loader plugin for Steam Deck
-- Run Windows games on Linux through Proton and UMU, with per-game Proton versions, Wine prefixes, Winetricks, GameMode and MangoHud
-- [Custom themes](https://hydralauncher.gg/docs/custom-themes) with a built-in editor and a theme store
-- Available in more than 30 languages
+Pushes to `claude/**` branches run the tests and the Windows build without publishing anything.
 
-## Build from source and contributing
+The fork's own code lives mainly in:
 
-Please refer to our documentation: [hydralauncher.gg/docs](https://hydralauncher.gg/docs/building-from-source)
-
-Hydra doesn't accept outside pull requests. Issues are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
-
-## Contributors
-
-<a href="https://github.com/hydralauncher/hydra/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=hydralauncher/hydra" />
-</a>
+- `crates/hydra-core/src/auto_scan.rs`: settings, folder index and linking
+- `crates/hydra-gpui/src/services/auto_scan.rs`: folder watcher and timers
+- `crates/hydra-gpui/src/pages/settings/autoscan.rs`: the settings page
+- `crates/hydra-gpui/src/services/app_update.rs` and `crates/hydra-update`: the Patch updater
 
 ## License
 
-Hydra is licensed under the [Apache License 2.0 with the Commons Clause](LICENSE): you may use, change and share Hydra, but you may not sell it. Versions published before this license change stay under the MIT License. Some bundled components keep their own licenses; [NOTICE](NOTICE) lists them.
+Same as Hydra: the [Apache License 2.0 with the Commons Clause](LICENSE). You may use, change and share it, but you may not sell it. Some bundled components keep their own licenses; [NOTICE](NOTICE) lists them.
+
+Hydra is made by [Los Broxas](https://github.com/hydralauncher). This fork only adds the features above.
