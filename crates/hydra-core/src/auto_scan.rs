@@ -1,13 +1,14 @@
 //! autoscan fork: the automatic scan's settings and its cheap parts.
 //!
-//! The automatic scan only links games that are already in the library to
-//! their executables (the scan's `add_to_library: false`); it never adds a
-//! game. What keeps it cheap:
+//! The automatic scan links library games to their executables and adds
+//! the games it finds that Hydra's catalogue knows (the scan's
+//! `add_to_library: true`); anything the catalogue doesn't know is left
+//! alone, and so are games the player removed. What keeps it cheap:
 //! - an index of the watched folders and the folders right inside them, with
 //!   their modification times, saved in the database: the periodic scan
 //!   lists those folders (a few dozen entries) and walks only the ones that
 //!   are new or changed since the last look;
-//! - nothing is walked while every library game already has an executable.
+//! - a folder notification walks only the game folder that changed.
 //!
 //! The settings live in the user preferences under `autoScan`:
 //! `{ enabled, folders, intervalMinutes, uninstallMinutes }`. Missing values
@@ -234,16 +235,13 @@ fn name_on_disk(root: &Path, lowered: &str) -> String {
 /// been installed long before.
 pub const UNLINKED_KEY: &str = "autoScanUnlinked";
 
-/// What the periodic scan walks, and the index to save once it did: nothing
-/// while every library game has an executable; every root when a game
-/// without one is new; else only the new or changed folders.
+/// What the periodic scan walks, and the index to save once it did: every
+/// root when a library game without an executable is new (it may have been
+/// installed long ago); else only the new or changed folders.
 pub fn plan(db: &Db, roots: &[PathBuf]) -> (Vec<PathBuf>, Index) {
     let unlinked = scan::unlinked_keys(db);
     let old = load_index(db);
     let new = snapshot(roots);
-    if unlinked.is_empty() {
-        return (Vec::new(), new);
-    }
     let known: Vec<String> = db.get(UNLINKED_KEY).unwrap_or_default();
     let walk = if unlinked.iter().any(|k| known.binary_search(k).is_err()) {
         roots.iter().filter(|r| r.is_dir()).cloned().collect()
@@ -273,26 +271,49 @@ pub fn save_index(db: &Db, index: &Index) {
     }
 }
 
-/// Links library games found in `folders` to their executables. Walks
-/// nothing when every library game has one.
+/// Links library games found in `folders` to their executables and adds
+/// the catalogue games found there.
 pub fn link(
     db: &Arc<Db>,
     api: &Arc<HydraApi>,
     folders: &[PathBuf],
     cancel: &AtomicBool,
-) -> Result<Vec<FoundGame>, ScanError> {
-    if folders.is_empty() || !scan::library_needs_links(db) {
-        return Ok(Vec::new());
+) -> Result<Found, ScanError> {
+    scan_folders(db, api, folders, true, cancel)
+}
+
+/// The scan behind [`link`]; `add` off only links (the tests, which have
+/// no catalogue).
+fn scan_folders(
+    db: &Arc<Db>,
+    api: &Arc<HydraApi>,
+    folders: &[PathBuf],
+    add: bool,
+    cancel: &AtomicBool,
+) -> Result<Found, ScanError> {
+    if folders.is_empty() {
+        return Ok(Found::default());
     }
     let started = std::time::Instant::now();
-    let result = scan::run(db, api, folders, false, false, None, cancel)?;
+    let result = scan::run_with(db, api, folders, false, add, true, None, cancel)?;
     log::info!(
-        "[AutoScan] walked {} folder(s) in {} ms, linked {}",
+        "[AutoScan] walked {} folder(s) in {} ms, linked {}, added {}",
         folders.len(),
         started.elapsed().as_millis(),
-        result.linked.len()
+        result.linked.len(),
+        result.added.len()
     );
-    Ok(result.linked)
+    Ok(Found {
+        linked: result.linked,
+        added: result.added,
+    })
+}
+
+/// What a scan linked and added.
+#[derive(Default)]
+pub struct Found {
+    pub linked: Vec<FoundGame>,
+    pub added: Vec<FoundGame>,
 }
 
 /// The uninstall check: clears executables that are gone.
@@ -416,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_walks_only_when_a_game_could_be_linked() {
+    fn plan_walks_new_and_changed_folders() {
         let base = temp("plan");
         let root = base.join("Games");
         std::fs::create_dir_all(root.join("Installed")).unwrap();
@@ -426,9 +447,13 @@ mod tests {
             json!({ "title": "Game", "shop": "steam", "objectId": "1",
                     "isDeleted": false, "executablePath": exe })
         };
-        // every game linked: nothing to walk
         db.put_in(hydra_db::keys::GAMES, "steam:1", &game(Some("/x.exe")))
             .unwrap();
+        // the first look: the whole root
+        let (walk, index) = plan(&db, &roots);
+        assert_eq!(walk, roots);
+        save_state(&db, &index);
+        // nothing changed: nothing
         let (walk, index) = plan(&db, &roots);
         assert!(walk.is_empty());
         save_state(&db, &index);
@@ -438,7 +463,6 @@ mod tests {
         let (walk, index) = plan(&db, &roots);
         assert_eq!(walk, roots);
         save_state(&db, &index);
-        // still unlinked, nothing new on disk: nothing
         let (walk, index) = plan(&db, &roots);
         assert!(walk.is_empty());
         save_state(&db, &index);
@@ -450,9 +474,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Games the player removed are kept out of what a scan may add.
+    #[test]
+    fn removed_games_are_not_added_back() {
+        let base = temp("removed");
+        let db = Db::open(base.join("db")).unwrap();
+        let put = |key: &str, id: &str, shop: &str, deleted: bool| {
+            db.put_in(
+                hydra_db::keys::GAMES,
+                key,
+                &json!({ "title": "G", "shop": shop, "objectId": id, "isDeleted": deleted }),
+            )
+            .unwrap();
+        };
+        put("steam:1", "1", "steam", true);
+        put("steam:2", "2", "steam", false);
+        put("custom:3", "3", "custom", true);
+        assert_eq!(scan::removed_ids(&db), vec!["1".to_string()]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The whole path: a library game without an executable gets the one
-    /// installed in a watched folder; a game outside the library is never
-    /// added; the uninstall check clears it once it's gone.
+    /// installed in a watched folder; the uninstall check clears it once
+    /// it's gone.
     #[test]
     fn links_library_games_and_clears_uninstalled_ones() {
         let base = temp("link");
@@ -485,8 +530,9 @@ mod tests {
         let roots = vec![root.clone()];
         let (walk, index) = plan(&db, &roots);
         assert_eq!(walk, roots);
-        let linked = link(&db, &api, &walk, &AtomicBool::new(false)).unwrap();
-        assert_eq!(linked.len(), 1);
+        // linking only: adding needs the API's catalogue
+        let found = scan_folders(&db, &api, &walk, false, &AtomicBool::new(false)).unwrap();
+        assert_eq!(found.linked.len(), 1);
         save_state(&db, &index);
         let game: Value = db.get_in(hydra_db::keys::GAMES, "steam:1030300").unwrap();
         let path = game["executablePath"].as_str().unwrap();
@@ -496,7 +542,7 @@ mod tests {
             1,
             "nothing added"
         );
-        // everything linked: the next scan walks nothing
+        // nothing changed on disk: the next scan walks nothing
         let (walk, _) = plan(&db, &roots);
         assert!(walk.is_empty());
         // uninstalled: the check clears it

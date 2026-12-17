@@ -1,5 +1,6 @@
-//! autoscan fork: the automatic scan. It only links games already in the
-//! library to their executables (never adds one), and stays cheap:
+//! autoscan fork: the automatic scan. It adds the games it finds that
+//! Hydra's catalogue knows, links library games to their executables, and
+//! stays cheap:
 //!
 //! - **Folder notifications** (`notify`: ReadDirectoryChangesW on Windows,
 //!   inotify on Linux): the system tells us when a file appears in a watched
@@ -11,7 +12,9 @@
 //!   after start): lists the watched folders and walks only the new or
 //!   changed ones (`hydra_core::auto_scan::plan`).
 //! - **Uninstall check** (`uninstallMinutes`, 30 by default): clears the
-//!   executables that are gone.
+//!   executables that are gone. Also right after something leaves a watched
+//!   folder (a few seconds of quiet), which only checks that the library's
+//!   executables still exist: no folder is walked.
 //! - **Emergency scan**: when the system's notification buffer overflowed,
 //!   the whole watched folder is walked once.
 //!
@@ -32,9 +35,12 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use crate::{app, ui_thread};
 
 /// How often the scheduler wakes up (it only compares times then).
-const TICK: Duration = Duration::from_secs(15);
+const TICK: Duration = Duration::from_secs(5);
 /// How long a game folder has to be quiet before it is linked.
 const QUIET: Duration = Duration::from_secs(60);
+/// How long a watched folder has to be quiet after something left it
+/// before the executables are checked.
+const REMOVED_QUIET: Duration = Duration::from_secs(5);
 /// The first periodic scan after start (the app has settled by then).
 const STARTUP_DELAY: Duration = Duration::from_secs(90);
 
@@ -46,6 +52,9 @@ struct State {
     dirty: HashSet<PathBuf>,
     /// The folders being watched, as the settings listed them.
     watched: Vec<PathBuf>,
+    /// Something left a watched folder, and when: the executables are
+    /// checked once it's quiet.
+    removed: Option<Instant>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -111,6 +120,11 @@ fn run() {
         if !settled.is_empty() {
             link(&settled);
         }
+        // something left a watched folder: never paused (it only checks
+        // that the executables exist)
+        if take_removed(now) && auto_scan::clear_missing(&app::db()) > 0 {
+            ui_thread::invoke(crate::shell::reload_library);
+        }
 
         // the rest waits while a game runs, and runs once it closes
         if !super::games::running_keys().is_empty() {
@@ -153,13 +167,13 @@ fn periodic(roots: &[PathBuf]) {
     }
 }
 
-/// Links library games found in `folders`; true when the scan ran.
+/// Links and adds the games found in `folders`; true when the scan ran.
 fn link(folders: &[PathBuf]) -> bool {
     let (db, api) = (app::db(), app::api());
     match auto_scan::link(&db, &api, folders, &AtomicBool::new(false)) {
-        Ok(linked) => {
-            if !linked.is_empty() {
-                super::achievements::after_scan(&linked, &[]);
+        Ok(found) => {
+            if !found.linked.is_empty() || !found.added.is_empty() {
+                super::achievements::after_scan(&found.linked, &found.added);
                 ui_thread::invoke(crate::shell::reload_library);
             }
             true
@@ -187,12 +201,24 @@ fn take_settled(now: Instant) -> Vec<PathBuf> {
     })
 }
 
+/// Something left a watched folder and it has been quiet since: taken out.
+fn take_removed(now: Instant) -> bool {
+    with_state(|s| match s.removed {
+        Some(at) if now.duration_since(at) >= REMOVED_QUIET => {
+            s.removed = None;
+            true
+        }
+        _ => false,
+    })
+}
+
 fn stop_watching() {
     *WATCHER.lock().unwrap_or_else(|e| e.into_inner()) = None;
     with_state(|s| {
         s.watched.clear();
         s.pending.clear();
         s.dirty.clear();
+        s.removed = None;
     });
 }
 
@@ -240,10 +266,20 @@ fn on_event(result: notify::Result<notify::Event>) {
         with_state(|s| s.dirty.extend(s.watched.iter().cloned()));
         return;
     }
+    let now = Instant::now();
+    // a file or folder left (deleted, or moved out): check the executables
+    if matches!(
+        event.kind,
+        EventKind::Remove(_)
+            | EventKind::Modify(notify::event::ModifyKind::Name(
+                notify::event::RenameMode::From | notify::event::RenameMode::Any
+            ))
+    ) {
+        with_state(|s| s.removed = Some(now));
+    }
     if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
         return;
     }
-    let now = Instant::now();
     with_state(|s| {
         for path in &event.paths {
             if !is_exe(path) {
@@ -322,6 +358,15 @@ mod tests {
             take_settled(Instant::now() + QUIET),
             vec![root.join("Game")]
         );
+        // the game folder leaves: the executables get checked once quiet
+        std::fs::remove_dir_all(root.join("Game")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while with_state(|s| s.removed.is_none()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!take_removed(Instant::now()), "not before the quiet time");
+        assert!(take_removed(Instant::now() + REMOVED_QUIET));
+        assert!(!take_removed(Instant::now() + REMOVED_QUIET), "once");
         stop_watching();
         let _ = std::fs::remove_dir_all(&root);
     }

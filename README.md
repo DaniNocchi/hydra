@@ -21,23 +21,25 @@ Everything from the official Hydra stays the same. On top of it:
 
 ### Auto Scan
 
-Hydra's library can hold games that don't know where their executable is yet (you added the game, then installed or extracted it yourself). Auto Scan links those games to their `.exe` without you pressing **Scan** in the library.
+Install or extract a game into one of your watched folders and it shows up in Hydra's library on its own, ready to play. No need to press **Scan** in the library.
 
-- **Only links games that are already in your library.** It never adds new games.
+- **Adds the games Hydra's catalogue knows.** Anything Hydra doesn't recognize is left alone.
+- **Finds the executable** of games already in your library that don't have one yet.
+- **Respects your choices.** A game you removed from the library is never added back.
 - **Silent.** No notifications, no popups.
 - **Light on your PC.** It doesn't walk your drives on a timer. Instead it uses:
   - **Folder notifications** from Windows: when a new `.exe` shows up in a watched folder, it waits until the folder has been quiet for 60 seconds (so a game still extracting isn't scanned half-way), then scans only that game's folder.
   - **The process watcher**: when you start a game Hydra knows, it gets linked right away.
   - **A periodic scan** (every 60 minutes by default) that only opens folders whose contents changed since last time, using an index of folder timestamps kept in Hydra's own database. Nothing is written into your game folders.
-  - **An uninstall check** (every 30 minutes by default) that clears the executable of games whose `.exe` is gone.
-- **Pauses while you play.** The periodic scan and the uninstall check wait until your game closes. The process watcher keeps running.
+  - **An uninstall check**: a few seconds after something leaves a watched folder, and every 30 minutes by default, games whose `.exe` is gone are marked as not installed (they stay in your library).
+- **Pauses while you play.** The periodic scan and the 30-minute uninstall check wait until your game closes. The folder notifications and the process watcher keep running.
 
 Settings live in **Settings → Auto Scan**:
 
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Turn on auto scan | On | |
-| Watched folders | Your downloads folder | `+ Add folder` / `−` to remove |
+| Watched folders | Your downloads folder | **Add folder** / **Remove** |
 | Scan interval | 60 min | 10 to 1440 |
 | Uninstalled games check | 30 min | 10 to 1440 |
 

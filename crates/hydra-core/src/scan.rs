@@ -769,6 +769,19 @@ fn library_games(db: &Db) -> Vec<(String, Obj)> {
         .collect()
 }
 
+/// autoscan fork: the Steam ids of games the player removed from the library.
+pub(crate) fn removed_ids(db: &Db) -> Vec<String> {
+    db.entries::<Obj>(keys::GAMES)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, g)| {
+            g.get("isDeleted").and_then(Value::as_bool) == Some(true)
+                && g.get("shop").and_then(Value::as_str) == Some(SHOP)
+        })
+        .filter_map(|(_, g)| str_of(&g, "objectId"))
+        .collect()
+}
+
 /// autoscan fork: the keys of the library games without an executable,
 /// sorted: the games a scan could link.
 pub fn unlinked_keys(db: &Db) -> Vec<String> {
@@ -779,12 +792,6 @@ pub fn unlinked_keys(db: &Db) -> Vec<String> {
         .collect();
     keys.sort();
     keys
-}
-
-/// autoscan fork: a library game has no executable yet, so a scan could
-/// link one (else the automatic scan skips walking the folders).
-pub fn library_needs_links(db: &Db) -> bool {
-    !unlinked_keys(db).is_empty()
 }
 
 /// autoscan fork: the uninstall check: clears the executables that are
@@ -839,6 +846,31 @@ pub fn run(
     additional: &[PathBuf],
     include_defaults: bool,
     add_to_library: bool,
+    downloads_path: Option<PathBuf>,
+    cancel: &AtomicBool,
+) -> Result<ScanResult, ScanError> {
+    run_with(
+        db,
+        api,
+        additional,
+        include_defaults,
+        add_to_library,
+        false,
+        downloads_path,
+        cancel,
+    )
+}
+
+/// autoscan fork: the scan, where `skip_removed` keeps games the player
+/// removed from the library from being added back.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with(
+    db: &Arc<Db>,
+    api: &Arc<HydraApi>,
+    additional: &[PathBuf],
+    include_defaults: bool,
+    add_to_library: bool,
+    skip_removed: bool,
     downloads_path: Option<PathBuf>,
     cancel: &AtomicBool,
 ) -> Result<ScanResult, ScanError> {
@@ -959,6 +991,9 @@ pub fn run(
         .filter(|(_, g)| g.get("shop").and_then(Value::as_str) == Some(SHOP))
         .filter_map(|(_, g)| str_of(g, "objectId"))
         .collect();
+    if skip_removed {
+        library_ids.extend(removed_ids(db));
+    }
     // Installed Steam games outside the library.
     let mut to_add = PathMap::default();
     if add_to_library {
