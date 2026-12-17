@@ -11,7 +11,7 @@
 //! - a folder notification walks only the game folder that changed.
 //!
 //! The settings live in the user preferences under `autoScan`:
-//! `{ enabled, folders, intervalMinutes, uninstallMinutes }`. Missing values
+//! `{ enabled, ask, folders, intervalMinutes, uninstallMinutes }`. Missing values
 //! take the defaults, so a later tool outside the app can write the same
 //! object.
 
@@ -25,12 +25,17 @@ use hydra_db::Db;
 use serde_json::{Map, Value};
 
 use crate::api::HydraApi;
-use crate::scan::{self, FoundGame, ScanError};
+use crate::scan::{self, AutoOptions, FoundGame, ScanError};
 
 /// The preferences key holding the settings object.
 pub const PREF: &str = "autoScan";
 /// The database key of the folder index.
 pub const INDEX_KEY: &str = "autoScanIndex";
+/// The database key of the found games waiting for a Yes or No.
+pub const PENDING_KEY: &str = "autoScanPending";
+/// The database key of the Steam ids the player said No to: never asked
+/// about again.
+pub const DECLINED_KEY: &str = "autoScanDeclined";
 
 pub const DEFAULT_INTERVAL_MINUTES: u64 = 60;
 pub const DEFAULT_UNINSTALL_MINUTES: u64 = 30;
@@ -42,6 +47,9 @@ pub const MAX_MINUTES: u64 = 1440;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub enabled: bool,
+    /// Ask before adding a found game (a notification, then a Yes/No in
+    /// Hydra); off adds it and says so.
+    pub ask: bool,
     /// Absolute folders, no duplicates.
     pub folders: Vec<PathBuf>,
     pub interval_minutes: u64,
@@ -59,7 +67,8 @@ impl Settings {
             None => clean_folders(downloads.into_iter()),
         };
         Settings {
-            enabled: field("enabled").and_then(Value::as_bool).unwrap_or(true),
+            enabled: field("enabled").and_then(Value::as_bool).unwrap_or(false),
+            ask: field("ask").and_then(Value::as_bool).unwrap_or(true),
             folders,
             interval_minutes: minutes(field("intervalMinutes"), DEFAULT_INTERVAL_MINUTES),
             uninstall_minutes: minutes(field("uninstallMinutes"), DEFAULT_UNINSTALL_MINUTES),
@@ -70,6 +79,7 @@ impl Settings {
     pub fn to_value(&self) -> Value {
         serde_json::json!({
             "enabled": self.enabled,
+            "ask": self.ask,
             "folders": self
                 .folders
                 .iter()
@@ -272,14 +282,16 @@ pub fn save_index(db: &Db, index: &Index) {
 }
 
 /// Links library games found in `folders` to their executables and adds
-/// the catalogue games found there.
+/// the catalogue games found there, or (`ask`) keeps them waiting for the
+/// player's answer ([`pending`]).
 pub fn link(
     db: &Arc<Db>,
     api: &Arc<HydraApi>,
     folders: &[PathBuf],
+    ask: bool,
     cancel: &AtomicBool,
 ) -> Result<Found, ScanError> {
-    scan_folders(db, api, folders, true, cancel)
+    scan_folders(db, api, folders, true, ask, cancel)
 }
 
 /// The scan behind [`link`]; `add` off only links (the tests, which have
@@ -289,31 +301,113 @@ fn scan_folders(
     api: &Arc<HydraApi>,
     folders: &[PathBuf],
     add: bool,
+    ask: bool,
     cancel: &AtomicBool,
 ) -> Result<Found, ScanError> {
     if folders.is_empty() {
         return Ok(Found::default());
     }
     let started = std::time::Instant::now();
-    let result = scan::run_with(db, api, folders, false, add, true, None, cancel)?;
+    let mut skip: std::collections::HashSet<String> = scan::removed_ids(db).into_iter().collect();
+    skip.extend(declined(db));
+    skip.extend(pending(db).into_iter().map(|p| p.object_id));
+    let options = AutoOptions { skip, propose: ask };
+    let result = scan::run_with(db, api, folders, false, add, &options, None, cancel)?;
     log::info!(
-        "[AutoScan] walked {} folder(s) in {} ms, linked {}, added {}",
+        "[AutoScan] walked {} folder(s) in {} ms, linked {}, added {}, asking about {}",
         folders.len(),
         started.elapsed().as_millis(),
         result.linked.len(),
-        result.added.len()
+        result.added.len(),
+        result.proposed.len()
     );
+    let proposed: Vec<Proposal> = result.proposed.iter().map(Proposal::from).collect();
+    if !proposed.is_empty() {
+        let mut all = pending(db);
+        all.extend(proposed.iter().cloned());
+        save_pending(db, &all);
+    }
     Ok(Found {
         linked: result.linked,
         added: result.added,
+        proposed,
     })
 }
 
-/// What a scan linked and added.
+/// A found game waiting for the player's Yes or No.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Proposal {
+    pub object_id: String,
+    pub title: String,
+    pub executable_path: String,
+    pub icon_url: Option<String>,
+}
+
+impl From<&FoundGame> for Proposal {
+    fn from(game: &FoundGame) -> Self {
+        Proposal {
+            object_id: game.object_id.clone(),
+            title: game.title.clone(),
+            executable_path: game.executable_path.clone(),
+            icon_url: game.icon_url.clone(),
+        }
+    }
+}
+
+/// The found games waiting for an answer, oldest first.
+pub fn pending(db: &Db) -> Vec<Proposal> {
+    db.get(PENDING_KEY).unwrap_or_default()
+}
+
+fn save_pending(db: &Db, list: &[Proposal]) {
+    if let Err(e) = db.put(PENDING_KEY, &list) {
+        log::warn!("[AutoScan] couldn't save the found games: {e}");
+    }
+}
+
+/// Takes a found game off the waiting list (the answer is in).
+pub fn take_pending(db: &Db, object_id: &str) -> Option<Proposal> {
+    let mut all = pending(db);
+    let at = all.iter().position(|p| p.object_id == object_id)?;
+    let proposal = all.remove(at);
+    save_pending(db, &all);
+    Some(proposal)
+}
+
+/// The Steam ids the player said No to.
+pub fn declined(db: &Db) -> Vec<String> {
+    db.get(DECLINED_KEY).unwrap_or_default()
+}
+
+/// Yes: the game taken off the waiting list joins the library (when its
+/// executable is still there). Fetches its assets: off the UI thread.
+pub fn accept(db: &Db, api: &HydraApi, proposal: &Proposal) -> Option<FoundGame> {
+    if !Path::new(&proposal.executable_path).is_file() {
+        log::info!("[AutoScan] {} is gone: not added", proposal.executable_path);
+        return None;
+    }
+    scan::add_outside_library(db, api, &proposal.object_id, &proposal.executable_path)
+}
+
+/// No: the game is never asked about again.
+pub fn decline(db: &Db, object_id: &str) {
+    take_pending(db, object_id);
+    let mut list = declined(db);
+    if !list.iter().any(|id| id == object_id) {
+        list.push(object_id.to_string());
+        if let Err(e) = db.put(DECLINED_KEY, &list) {
+            log::warn!("[AutoScan] couldn't save the declined games: {e}");
+        }
+    }
+}
+
+/// What a scan linked, added, and found to ask about.
 #[derive(Default)]
 pub struct Found {
     pub linked: Vec<FoundGame>,
     pub added: Vec<FoundGame>,
+    pub proposed: Vec<Proposal>,
 }
 
 /// The uninstall check: clears executables that are gone.
@@ -363,7 +457,9 @@ mod tests {
         let prefs = Map::new();
         let games = abs("/games");
         let s = Settings::from_prefs(&prefs, Some(&games));
-        assert!(s.enabled);
+        // off until the player turns it on; asks first once it is
+        assert!(!s.enabled);
+        assert!(s.ask);
         assert_eq!(s.folders, vec![abs_path("/games")]);
         assert_eq!(s.interval_minutes, 60);
         assert_eq!(s.uninstall_minutes, 30);
@@ -373,6 +469,7 @@ mod tests {
     fn settings_are_cleaned() {
         let prefs = json!({ "autoScan": {
             "enabled": false,
+            "ask": false,
             "folders": [abs("/a"), "relative", "", abs("/a"), abs("/b")],
             "intervalMinutes": 0,
             "uninstallMinutes": "45",
@@ -380,6 +477,7 @@ mod tests {
         let games = abs("/games");
         let s = Settings::from_prefs(prefs.as_object().unwrap(), Some(&games));
         assert!(!s.enabled);
+        assert!(!s.ask);
         assert_eq!(s.folders, vec![abs_path("/a"), abs_path("/b")]);
         assert_eq!(s.interval_minutes, MIN_MINUTES);
         assert_eq!(s.uninstall_minutes, 45);
@@ -474,6 +572,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// No: the game leaves the waiting list and is never asked about again.
+    #[test]
+    fn declined_games_are_not_asked_again() {
+        let base = temp("declined");
+        let db = Db::open(base.join("db")).unwrap();
+        let proposal = |id: &str| Proposal {
+            object_id: id.into(),
+            title: format!("Game {id}"),
+            executable_path: abs(&format!("/g/{id}.exe")),
+            icon_url: None,
+        };
+        save_pending(&db, &[proposal("1"), proposal("2")]);
+        decline(&db, "1");
+        decline(&db, "1");
+        assert_eq!(pending(&db), vec![proposal("2")]);
+        assert_eq!(declined(&db), vec!["1".to_string()]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// Games the player removed are kept out of what a scan may add.
     #[test]
     fn removed_games_are_not_added_back() {
@@ -531,7 +649,7 @@ mod tests {
         let (walk, index) = plan(&db, &roots);
         assert_eq!(walk, roots);
         // linking only: adding needs the API's catalogue
-        let found = scan_folders(&db, &api, &walk, false, &AtomicBool::new(false)).unwrap();
+        let found = scan_folders(&db, &api, &walk, false, false, &AtomicBool::new(false)).unwrap();
         assert_eq!(found.linked.len(), 1);
         save_state(&db, &index);
         let game: Value = db.get_in(hydra_db::keys::GAMES, "steam:1030300").unwrap();

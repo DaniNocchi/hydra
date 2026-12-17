@@ -1,6 +1,7 @@
-//! autoscan fork: the automatic scan. It adds the games it finds that
-//! Hydra's catalogue knows, links library games to their executables, and
-//! stays cheap:
+//! autoscan fork: the automatic scan. It finds the games Hydra's catalogue
+//! knows and either asks first (a notification, then a Yes/No in Hydra) or
+//! adds them and says so; it also links library games to their
+//! executables, and stays cheap:
 //!
 //! - **Folder notifications** (`notify`: ReadDirectoryChangesW on Windows,
 //!   inotify on Linux): the system tells us when a file appears in a watched
@@ -21,7 +22,7 @@
 //! While a game runs, the periodic scan, the uninstall check and the
 //! emergency scan wait until it closes. The process watcher (hydra-launch)
 //! is separate and always on: it links a game when it runs.
-//! Everything is silent: no notifications, the library just reloads.
+//! The only notifications are about found or added games.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -92,59 +93,91 @@ pub fn init() {
         .spawn(run);
 }
 
+/// The scheduler's times, kept between ticks.
+struct Clock {
+    started: Instant,
+    /// found games still waiting from the last run: asked about again once
+    /// the app has settled
+    leftovers: bool,
+    next_scan: Instant,
+    next_uninstall: Option<Instant>,
+    last: (u64, u64),
+}
+
 fn run() {
     let started = Instant::now();
-    let mut next_scan = started + STARTUP_DELAY;
-    let mut next_uninstall: Option<Instant> = None;
-    let mut last = (0u64, 0u64);
+    let mut clock = Clock {
+        started,
+        leftovers: true,
+        next_scan: started + STARTUP_DELAY,
+        next_uninstall: None,
+        last: (0, 0),
+    };
     loop {
         std::thread::sleep(TICK);
-        let settings = settings();
-        if !settings.enabled {
-            stop_watching();
-            continue;
+        // a bug in one tick must not stop the automatic scan for good
+        let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tick(&mut clock)));
+        if tick.is_err() {
+            log::error!("[AutoScan] a tick panicked; carrying on");
         }
-        watch(&settings.folders);
-        let now = Instant::now();
-        // a changed interval applies from now
-        if last != (settings.interval_minutes, settings.uninstall_minutes) {
-            if last.0 != 0 {
-                next_scan = next_scan.min(now + minutes(settings.interval_minutes));
-            }
-            next_uninstall = Some(now + minutes(settings.uninstall_minutes));
-            last = (settings.interval_minutes, settings.uninstall_minutes);
-        }
+    }
+}
 
-        // new executables whose folder went quiet: never paused
-        let settled = take_settled(now);
-        if !settled.is_empty() {
-            link(&settled);
+fn tick(clock: &mut Clock) {
+    let settings = settings();
+    if !settings.enabled {
+        stop_watching();
+        return;
+    }
+    watch(&settings.folders);
+    let now = Instant::now();
+    if clock.leftovers && now >= clock.started + STARTUP_DELAY {
+        clock.leftovers = false;
+        let waiting = auto_scan::pending(&app::db());
+        if settings.ask && !waiting.is_empty() {
+            notify_found(&waiting);
         }
-        // something left a watched folder: never paused (it only checks
-        // that the executables exist)
-        if take_removed(now) && auto_scan::clear_missing(&app::db()) > 0 {
+    }
+    // a changed interval applies from now
+    if clock.last != (settings.interval_minutes, settings.uninstall_minutes) {
+        if clock.last.0 != 0 {
+            clock.next_scan = clock
+                .next_scan
+                .min(now + minutes(settings.interval_minutes));
+        }
+        clock.next_uninstall = Some(now + minutes(settings.uninstall_minutes));
+        clock.last = (settings.interval_minutes, settings.uninstall_minutes);
+    }
+
+    // new executables whose folder went quiet: never paused
+    let settled = take_settled(now);
+    if !settled.is_empty() {
+        link(&settled);
+    }
+    // something left a watched folder: never paused (it only checks
+    // that the executables exist)
+    if take_removed(now) && auto_scan::clear_missing(&app::db()) > 0 {
+        ui_thread::invoke(crate::shell::reload_library);
+    }
+
+    // the rest waits while a game runs, and runs once it closes
+    if !super::games::running_keys().is_empty() {
+        return;
+    }
+    let dirty = with_state(|s| std::mem::take(&mut s.dirty));
+    if !dirty.is_empty() {
+        log::info!("[AutoScan] notifications overflowed: walking {dirty:?}");
+        link(&dirty.into_iter().collect::<Vec<_>>());
+    }
+    if now >= clock.next_scan {
+        periodic(&settings.folders);
+        clock.next_scan = Instant::now() + minutes(settings.interval_minutes);
+    }
+    if clock.next_uninstall.is_some_and(|at| now >= at) {
+        if auto_scan::clear_missing(&app::db()) > 0 {
             ui_thread::invoke(crate::shell::reload_library);
         }
-
-        // the rest waits while a game runs, and runs once it closes
-        if !super::games::running_keys().is_empty() {
-            continue;
-        }
-        let dirty = with_state(|s| std::mem::take(&mut s.dirty));
-        if !dirty.is_empty() {
-            log::info!("[AutoScan] notifications overflowed: walking {dirty:?}");
-            link(&dirty.into_iter().collect::<Vec<_>>());
-        }
-        if now >= next_scan {
-            periodic(&settings.folders);
-            next_scan = Instant::now() + minutes(settings.interval_minutes);
-        }
-        if next_uninstall.is_some_and(|at| now >= at) {
-            if auto_scan::clear_missing(&app::db()) > 0 {
-                ui_thread::invoke(crate::shell::reload_library);
-            }
-            next_uninstall = Some(Instant::now() + minutes(settings.uninstall_minutes));
-        }
+        clock.next_uninstall = Some(Instant::now() + minutes(settings.uninstall_minutes));
     }
 }
 
@@ -167,14 +200,22 @@ fn periodic(roots: &[PathBuf]) {
     }
 }
 
-/// Links and adds the games found in `folders`; true when the scan ran.
+/// Links and adds (or asks about) the games found in `folders`; true when
+/// the scan ran.
 fn link(folders: &[PathBuf]) -> bool {
     let (db, api) = (app::db(), app::api());
-    match auto_scan::link(&db, &api, folders, &AtomicBool::new(false)) {
+    let ask = settings().ask;
+    match auto_scan::link(&db, &api, folders, ask, &AtomicBool::new(false)) {
         Ok(found) => {
             if !found.linked.is_empty() || !found.added.is_empty() {
                 super::achievements::after_scan(&found.linked, &found.added);
                 ui_thread::invoke(crate::shell::reload_library);
+            }
+            if !found.added.is_empty() {
+                notify_added(&found.added);
+            }
+            if !found.proposed.is_empty() {
+                notify_found(&found.proposed);
             }
             true
         }
@@ -183,6 +224,125 @@ fn link(folders: &[PathBuf]) -> bool {
             false
         }
     }
+}
+
+/// "New game detected": a click brings Hydra up with the Yes/No.
+/// Translations work on the UI thread only: built there.
+fn notify_found(found: &[auto_scan::Proposal]) {
+    let found = found.to_vec();
+    ui_thread::invoke(move |_| notify_found_now(&found));
+}
+
+fn notify_found_now(found: &[auto_scan::Proposal]) {
+    let title = app::tr_string("settings.auto_scan_found_title");
+    let body = match found {
+        [one] => app::tr_with_string(
+            "settings.auto_scan_found_body",
+            &[("title", one.title.clone().into())],
+        ),
+        many => app::tr_with_string(
+            "settings.auto_scan_found_many",
+            &[("count", many.len().to_string().into())],
+        ),
+    };
+    let picture = match found {
+        [one] => one.icon_url.clone(),
+        _ => None,
+    };
+    super::notify::show_clickable_async(title, body, picture, || {
+        ui_thread::invoke(|cx| {
+            super::deeplink::show_main_window(cx);
+            ask_next(cx);
+        })
+    });
+}
+
+/// "Game added": a click opens its page. Built on the UI thread (the
+/// translations).
+fn notify_added(added: &[hydra_core::scan::FoundGame]) {
+    let added = added.to_vec();
+    ui_thread::invoke(move |_| notify_added_now(&added));
+}
+
+fn notify_added_now(added: &[hydra_core::scan::FoundGame]) {
+    let title = app::tr_string("settings.auto_scan_added_title");
+    let (body, picture, page) = match added {
+        [one] => (
+            app::tr_with_string(
+                "settings.auto_scan_added_body",
+                &[("title", one.title.clone().into())],
+            ),
+            one.icon_url.clone(),
+            format!("/game/{}/{}", one.shop, one.object_id),
+        ),
+        many => (
+            app::tr_with_string(
+                "settings.auto_scan_added_many",
+                &[("count", many.len().to_string().into())],
+            ),
+            None,
+            "/library".to_string(),
+        ),
+    };
+    super::notify::show_clickable_async(title, body, picture, move || {
+        let page = page.clone();
+        ui_thread::invoke(move |cx| crate::shell::focus_main_and_navigate(page, cx))
+    });
+}
+
+/// The Yes/No for the oldest found game, then the next one. Does nothing
+/// while another confirmation is open.
+pub fn ask_next(cx: &mut gpui::App) {
+    use crate::components::modal::{self, Confirm};
+    if modal::is_open(cx) {
+        return;
+    }
+    let Some(next) = auto_scan::pending(&app::db()).into_iter().next() else {
+        return;
+    };
+    let id = next.object_id.clone();
+    let declined = next.object_id.clone();
+    modal::confirm(
+        Confirm::new(
+            app::tr("settings.auto_scan_ask_title"),
+            app::tr_with(
+                "settings.auto_scan_ask_description",
+                &[
+                    ("title", next.title.clone().into()),
+                    // its folder: easier to recognize than the .exe
+                    (
+                        "path",
+                        Path::new(&next.executable_path)
+                            .parent()
+                            .map_or(next.executable_path.clone(), |p| {
+                                p.to_string_lossy().into_owned()
+                            })
+                            .into(),
+                    ),
+                ],
+            ),
+            app::tr("settings.auto_scan_yes"),
+            app::tr("settings.auto_scan_no"),
+            false,
+            move |_, _| {
+                // off the list now, so the next question isn't this one
+                let Some(proposal) = auto_scan::take_pending(&app::db(), &id) else {
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let (db, api) = (app::db(), app::api());
+                    if let Some(added) = auto_scan::accept(&db, &api, &proposal) {
+                        super::achievements::after_scan(&[], std::slice::from_ref(&added));
+                    }
+                    ui_thread::invoke(crate::shell::reload_library);
+                });
+            },
+        )
+        .pinned_with_cancel(move |_, _| auto_scan::decline(&app::db(), &declined)),
+        cx,
+    );
+    // the next found game once this one is answered
+    modal::on_closed(|_, cx| cx.defer(ask_next), cx);
 }
 
 /// The game folders that have been quiet long enough, taken out.

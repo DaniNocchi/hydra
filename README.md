@@ -21,12 +21,12 @@ Everything from the official Hydra stays the same. On top of it:
 
 ### Auto Scan
 
-Install or extract a game into one of your watched folders and it shows up in Hydra's library on its own, ready to play. No need to press **Scan** in the library.
+Install or extract a game into one of your watched folders and Hydra notices it on its own. No need to press **Scan** in the library. Auto Scan is **off by default**: turn it on in **Settings → Auto Scan**.
 
-- **Adds the games Hydra's catalogue knows.** Anything Hydra doesn't recognize is left alone.
+- **Asks first (by default).** A Windows notification says a new game was detected; click it and Hydra asks **Yes** or **No**. Say No and you won't be asked about that game again. Turn **Ask before adding new games** off and it adds the game straight away and tells you.
+- **Only games Hydra's catalogue knows.** Anything Hydra doesn't recognize is left alone.
 - **Finds the executable** of games already in your library that don't have one yet.
 - **Respects your choices.** A game you removed from the library is never added back.
-- **Silent.** No notifications, no popups.
 - **Light on your PC.** It doesn't walk your drives on a timer. Instead it uses:
   - **Folder notifications** from Windows: when a new `.exe` shows up in a watched folder, it waits until the folder has been quiet for 60 seconds (so a game still extracting isn't scanned half-way), then scans only that game's folder.
   - **The process watcher**: when you start a game Hydra knows, it gets linked right away.
@@ -38,7 +38,8 @@ Settings live in **Settings → Auto Scan**:
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| Turn on auto scan | On | |
+| Turn on auto scan | Off | Everything below works only when it's on |
+| Ask before adding new games | On | Off: adds and notifies |
 | Watched folders | Your downloads folder | **Add folder** / **Remove** |
 | Scan interval | 60 min | 10 to 1440 |
 | Uninstalled games check | 30 min | 10 to 1440 |

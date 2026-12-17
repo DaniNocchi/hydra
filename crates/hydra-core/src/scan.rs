@@ -58,6 +58,19 @@ pub struct ScanResult {
     pub added: Vec<FoundGame>,
     pub ambiguous: Vec<Ambiguous>,
     pub total: usize,
+    /// autoscan fork: games found outside the library that were not added
+    /// because the player is asked first ([`AutoOptions::propose`]).
+    pub proposed: Vec<FoundGame>,
+}
+
+/// autoscan fork: how the automatic scan bends [`run_with`].
+#[derive(Clone, Debug, Default)]
+pub struct AutoOptions {
+    /// Steam ids never added (removed by the player, declined, or already
+    /// waiting for an answer).
+    pub skip: HashSet<String>,
+    /// Found games are returned in `proposed` instead of being added.
+    pub propose: bool,
 }
 
 #[derive(Debug)]
@@ -769,8 +782,28 @@ fn library_games(db: &Db) -> Vec<(String, Obj)> {
         .collect()
 }
 
+/// autoscan fork: a game found outside the library, described but not
+/// added (its title and icon from the store assets).
+fn propose_outside_library(
+    db: &Db,
+    api: &HydraApi,
+    object_id: &str,
+    executable_path: &str,
+) -> Option<FoundGame> {
+    let assets = game_assets(db, api, object_id)
+        .inspect_err(|e| log::error!("[AutoScan] Failed to fetch assets for {object_id}: {e}"))
+        .ok()??;
+    Some(FoundGame {
+        title: str_of(&assets, "title")?,
+        executable_path: executable_path.to_string(),
+        icon_url: str_of(&assets, "iconUrl"),
+        shop: SHOP.to_string(),
+        object_id: object_id.to_string(),
+    })
+}
+
 /// autoscan fork: the Steam ids of games the player removed from the library.
-pub(crate) fn removed_ids(db: &Db) -> Vec<String> {
+pub fn removed_ids(db: &Db) -> Vec<String> {
     db.entries::<Obj>(keys::GAMES)
         .unwrap_or_default()
         .into_iter()
@@ -855,14 +888,13 @@ pub fn run(
         additional,
         include_defaults,
         add_to_library,
-        false,
+        &AutoOptions::default(),
         downloads_path,
         cancel,
     )
 }
 
-/// autoscan fork: the scan, where `skip_removed` keeps games the player
-/// removed from the library from being added back.
+/// autoscan fork: the scan, bent by the automatic scan's `auto` options.
 #[allow(clippy::too_many_arguments)]
 pub fn run_with(
     db: &Arc<Db>,
@@ -870,7 +902,7 @@ pub fn run_with(
     additional: &[PathBuf],
     include_defaults: bool,
     add_to_library: bool,
-    skip_removed: bool,
+    auto: &AutoOptions,
     downloads_path: Option<PathBuf>,
     cancel: &AtomicBool,
 ) -> Result<ScanResult, ScanError> {
@@ -991,9 +1023,7 @@ pub fn run_with(
         .filter(|(_, g)| g.get("shop").and_then(Value::as_str) == Some(SHOP))
         .filter_map(|(_, g)| str_of(g, "objectId"))
         .collect();
-    if skip_removed {
-        library_ids.extend(removed_ids(db));
-    }
+    library_ids.extend(auto.skip.iter().cloned());
     // Installed Steam games outside the library.
     let mut to_add = PathMap::default();
     if add_to_library {
@@ -1025,7 +1055,15 @@ pub fn run_with(
     for (id, path) in outside.order {
         to_add.set(id, path);
     }
+    let mut proposed = Vec::new();
     let added = if cancel.load(Ordering::Relaxed) {
+        Vec::new()
+    } else if auto.propose {
+        proposed = to_add
+            .order
+            .iter()
+            .filter_map(|(id, path)| propose_outside_library(db, api, id, path))
+            .collect();
         Vec::new()
     } else {
         to_add
@@ -1046,6 +1084,7 @@ pub fn run_with(
         added,
         ambiguous,
         total: to_scan.len(),
+        proposed,
     })
 }
 

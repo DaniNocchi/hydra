@@ -37,6 +37,14 @@ impl SettingsPage {
         self.auto_scan_save(&s, cx);
     }
 
+    fn auto_scan_toggle_ask(&mut self, cx: &mut Context<Self>) {
+        let mut s = settings();
+        if s.enabled {
+            s.ask = !s.ask;
+            self.auto_scan_save(&s, cx);
+        }
+    }
+
     fn auto_scan_remove(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         let mut s = settings();
         s.folders.retain(|f| *f != folder);
@@ -167,31 +175,60 @@ impl SettingsPage {
                 .child(text)
         };
 
-        // the toggle: `SettingsPage::hinted`, saved in the autoScan object
-        let toggle = div()
-            .id("auto-scan-enabled")
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .map(super::group_checkbox)
-            .cursor_pointer()
-            .on_click(cx.listener(|page, _, _, cx| page.auto_scan_toggle(cx)))
-            .child(checkbox("auto-scan-enabled-box", s.enabled, "", false))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .min_h(px(21.))
-                            .text_color(hex(theme::BODY))
-                            .child(tr("settings.auto_scan_enabled")),
-                    )
-                    .child(small_hint(tr("settings.auto_scan_description")).min_h(px(19.))),
-            );
+        // the toggles: `SettingsPage::hinted`, saved in the autoScan object
+        let hinted = |id: &'static str,
+                      checked: bool,
+                      enabled: bool,
+                      label: SharedString,
+                      hint: SharedString| {
+            div()
+                .id(id)
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .map(super::group_checkbox)
+                .when(!enabled, |d| d.opacity(theme::DISABLED_OPACITY))
+                .when(enabled, |d| d.cursor_pointer())
+                .child(checkbox(
+                    SharedString::from(format!("{id}-box")),
+                    checked,
+                    "",
+                    false,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .min_h(px(21.))
+                                .text_color(hex(theme::BODY))
+                                .child(label),
+                        )
+                        .child(small_hint(hint).min_h(px(19.))),
+                )
+        };
+        let toggle = hinted(
+            "auto-scan-enabled",
+            s.enabled,
+            true,
+            tr("settings.auto_scan_enabled"),
+            tr("settings.auto_scan_description"),
+        )
+        .on_click(cx.listener(|page, _, _, cx| page.auto_scan_toggle(cx)));
+        let ask = hinted(
+            "auto-scan-ask",
+            s.ask,
+            !off,
+            tr("settings.auto_scan_ask"),
+            tr("settings.auto_scan_ask_hint"),
+        )
+        .when(!off, |d| {
+            d.on_click(cx.listener(|page, _, _, cx| page.auto_scan_toggle_ask(cx)))
+        });
 
         let mut folders = div().flex().flex_col().gap(px(8.));
         if s.folders.is_empty() {
@@ -255,25 +292,26 @@ impl SettingsPage {
                        label: SharedString,
                        state: &gpui::Entity<gpui_elements::editable_text::EditableTextState>,
                        default: u64| {
-            hinted_field(
-                label,
+            // off: the value in a box that can't be edited
+            let control = if off {
+                super::path_box(state.read(cx).as_str().to_string()).into_any_element()
+            } else {
                 text_field(
                     id,
                     state,
                     SharedString::from(default.to_string()),
                     FieldTheme::Primary,
                 )
-                .into_any_element(),
-                field_hint(range(default)),
-                None,
-            )
+                .into_any_element()
+            };
+            hinted_field(label, control, field_hint(range(default)), None)
         };
 
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(group(tr("settings.behavior")).child(toggle))
+            .child(group(tr("settings.behavior")).child(toggle).child(ask))
             .child(
                 group(tr("settings.auto_scan_folders"))
                     .child(folders.when(off, |d| d.opacity(theme::DISABLED_OPACITY))),
