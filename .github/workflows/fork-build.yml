@@ -90,7 +90,7 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: fork-windows-release-${{ steps.deps.outputs.image }}
+          shared-key: fork-windows-${{ github.event_name == 'push' && 'debug' || 'release' }}-${{ steps.deps.outputs.image }}
           key: profile-${{ hashFiles('Cargo.toml') }}
           cache-bin: false
           cache-on-failure: true
@@ -168,12 +168,16 @@ jobs:
             }
           }
           }
-          tools/package/package-windows.ps1 -OutDir "$env:GITHUB_WORKSPACE\dist" -LicensesHtml "$env:GITHUB_WORKSPACE\.cache\third-party-rust\THIRD-PARTY-RUST.html"
+          # test builds (pushes) are debug builds: they compile faster and
+          # log more; releases are always release builds
+          $debug = @{}
+          if ($env:TEST_BUILD -eq "true") { $debug.DebugBuild = $true }
+          tools/package/package-windows.ps1 -OutDir "$env:GITHUB_WORKSPACE\dist" -LicensesHtml "$env:GITHUB_WORKSPACE\.cache\third-party-rust\THIRD-PARTY-RUST.html" @debug
 
       - name: Keep the zip
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fork-windows-x64
+          name: ${{ github.event_name == 'push' && 'fork-windows-x64-debug' || 'fork-windows-x64' }}
           overwrite: true
           retention-days: 3
           compression-level: 0
