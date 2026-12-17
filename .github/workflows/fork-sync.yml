@@ -1,0 +1,88 @@
+name: Fork sync (autoscan)
+
+# autoscan fork: every 6 hours, merges Hydra's newest release tag into the
+# autoscan branch and, when something was merged, builds and publishes the
+# fork's release (fork-build.yml). A merge conflict fails the run (GitHub
+# emails it) and nothing is pushed: resolve it by hand, then push.
+#
+# Pushing a merge that changes .github/workflows needs a token with the
+# "workflows" permission, which the default token never has: set the
+# FORK_SYNC_TOKEN secret to a fine-grained token for this repository with
+# Contents (read and write) and Workflows (read and write).
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: hydralauncher/hydra
+  BRANCH: autoscan
+
+jobs:
+  sync:
+    name: Merge the upstream release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+      ref: ${{ steps.merge.outputs.ref }}
+    steps:
+      - name: Check out the fork's branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          token: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+
+      - name: Merge the newest upstream release
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          # only a plain release tag (v1.2.3), never something odd from the API
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::unexpected upstream tag: $tag"
+            exit 1
+          fi
+          echo "Newest upstream release: $tag"
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch --no-tags upstream "refs/tags/$tag:refs/tags/$tag"
+          if git merge-base --is-ancestor "$tag" HEAD; then
+            echo "Already has $tag: nothing to do"
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git merge --no-edit "$tag" -m "Merge upstream $tag into $BRANCH"; then
+            git diff --name-only --diff-filter=U | sed 's/^/::error::conflict: /'
+            git merge --abort
+            echo "::error::merging $tag conflicts: merge it by hand and push $BRANCH"
+            exit 1
+          fi
+          git push origin "HEAD:$BRANCH"
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build the fork
+    needs: sync
+    if: needs.sync.outputs.merged == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/fork-build.yml
+    with:
+      ref: ${{ needs.sync.outputs.ref }}
+    secrets: inherit
