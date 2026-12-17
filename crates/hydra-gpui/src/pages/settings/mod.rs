@@ -3,6 +3,8 @@
 
 pub(crate) mod account;
 mod appearance;
+// autoscan fork
+mod autoscan;
 pub(crate) mod compat;
 mod debrid;
 pub(crate) mod emulation;
@@ -63,6 +65,8 @@ fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)>
     }
     list.push(("integrations", tr("settings.integrations"), ""));
     list.push(("compatibility", tr("settings.compatibility"), ""));
+    // autoscan fork
+    list.push(("auto_scan", tr("settings.auto_scan"), ""));
     if app::session(cx).read(cx).signed_in {
         list.push((
             "account_privacy",
@@ -84,6 +88,7 @@ fn category_icon(id: &str) -> &'static str {
         "screenshots" => "camera",
         "integrations" => "cloud",
         "compatibility" => "wrench",
+        "auto_scan" => "search",
         "account_privacy" => "shield-check",
         _ => "gamepad-2",
     }
@@ -118,6 +123,10 @@ pub struct SettingsPage {
     rendering: Select,
     position: Select,
     max_speed: Entity<EditableTextState>,
+    // autoscan fork: the Auto Scan panel's minutes fields and state
+    scan_interval: Entity<EditableTextState>,
+    scan_uninstall: Entity<EditableTextState>,
+    auto_scan: autoscan::State,
     manual_trackers: Entity<EditableTextState>,
     trackers_url: Entity<EditableTextState>,
     trackers_generation: u64,
@@ -158,12 +167,27 @@ impl SettingsPage {
         let manual_trackers = text_state(cx);
         let trackers_url = text_state(cx);
         let speed_focus = max_speed.read(cx).focus_handle(cx);
+        let scan_interval = text_state(cx);
+        let scan_uninstall = text_state(cx);
+        let interval_focus = scan_interval.read(cx).focus_handle(cx);
+        let uninstall_focus = scan_uninstall.read(cx).focus_handle(cx);
         let url_focus = trackers_url.read(cx).focus_handle(cx);
         let mut subs = vec![
             // the speed limit is saved when its field loses focus
             cx.on_focus_out(&speed_focus, window, |page: &mut SettingsPage, _, _, cx| {
                 page.commit_max_speed(cx)
             }),
+            // autoscan fork: the minutes are saved when their field loses focus
+            cx.on_focus_out(
+                &interval_focus,
+                window,
+                |page: &mut SettingsPage, _, _, cx| page.auto_scan_commit_minutes(false, cx),
+            ),
+            cx.on_focus_out(
+                &uninstall_focus,
+                window,
+                |page: &mut SettingsPage, _, _, cx| page.auto_scan_commit_minutes(true, cx),
+            ),
             // debounce(save, 1000) while typing; the URL also saves on blur
             cx.subscribe(
                 &manual_trackers,
@@ -214,6 +238,9 @@ impl SettingsPage {
             rendering: Select::default(),
             position: Select::default(),
             max_speed,
+            scan_interval,
+            scan_uninstall,
+            auto_scan: Default::default(),
             manual_trackers,
             trackers_url,
             trackers_generation: 0,
@@ -369,6 +396,7 @@ impl SettingsPage {
             .map(|b| logic::format_limit(b, megabytes))
             .unwrap_or_default();
         self.max_speed.update(cx, |t, cx| t.emplace(&limit, cx));
+        self.auto_scan_fill(cx);
         let manual = p
             .get("globalTrackers")
             .and_then(Value::as_array)
@@ -2173,6 +2201,7 @@ impl Render for SettingsPage {
             "integrations" => Some(self.integrations_panel(now, window, cx)),
             "emulation" => Some(self.emulation_panel(window, cx)),
             "compatibility" => Some(self.compat_panel(window, cx)),
+            "auto_scan" => Some(self.auto_scan_panel(window, cx)),
             "screenshots" => Some(self.screenshots_panel(window, cx)),
             _ => None,
         };

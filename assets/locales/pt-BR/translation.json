@@ -2189,7 +2189,19 @@
     "enable_leaderboard_drop_notifications_hint": "Desligado, as quedas ficam só na página de notificações.",
     "start_page": "Página inicial",
     "open_on_library_page": "Abrir o Hydra na página da Biblioteca",
-    "open_friends_panel_on_open": "Abrir o painel de amigos quando o Hydra abrir"
+    "open_friends_panel_on_open": "Abrir o painel de amigos quando o Hydra abrir",
+    "auto_scan": "Auto Scan",
+    "auto_scan_enabled": "Ativar auto scan",
+    "auto_scan_description": "Encontra o executável dos jogos que já estão na sua biblioteca. Nunca adiciona jogos novos.",
+    "auto_scan_folders": "Pastas vigiadas",
+    "auto_scan_no_folders": "Nenhuma pasta ainda.",
+    "auto_scan_add_folder": "Adicionar pasta",
+    "auto_scan_folder_missing": "Não encontrada",
+    "auto_scan_folder_overlaps": "Essa pasta já está na lista, ou fica dentro (ou em volta) de uma que está.",
+    "auto_scan_timing": "Tempo",
+    "auto_scan_interval": "Intervalo do scan (minutos)",
+    "auto_scan_uninstall": "Checagem de jogos desinstalados (minutos)",
+    "auto_scan_minutes_hint": "Entre {{min}} e {{max}}. Padrão: {{default}}. Pausa enquanto você joga."
   },
   "notifications": {
     "download_complete": "Download concluído",

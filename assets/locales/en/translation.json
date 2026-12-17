@@ -2258,7 +2258,19 @@
     "browser_notifications_blocked": "This browser blocks notifications for Hydra. Allow them in the site settings of your browser.",
     "start_page": "Start page",
     "open_on_library_page": "Open Hydra on the Library page",
-    "open_friends_panel_on_open": "Open the friends panel when Hydra opens"
+    "open_friends_panel_on_open": "Open the friends panel when Hydra opens",
+    "auto_scan": "Auto Scan",
+    "auto_scan_enabled": "Turn on auto scan",
+    "auto_scan_description": "Finds the executables of games already in your library. It never adds new games.",
+    "auto_scan_folders": "Watched folders",
+    "auto_scan_no_folders": "No folders yet.",
+    "auto_scan_add_folder": "Add folder",
+    "auto_scan_folder_missing": "Not found",
+    "auto_scan_folder_overlaps": "That folder is already in the list, or inside (or around) one that is.",
+    "auto_scan_timing": "Timing",
+    "auto_scan_interval": "Scan interval (minutes)",
+    "auto_scan_uninstall": "Uninstalled games check (minutes)",
+    "auto_scan_minutes_hint": "Between {{min}} and {{max}}. Default: {{default}}. Paused while you play."
   },
   "notifications": {
     "download_complete": "Download complete",
