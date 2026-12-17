@@ -308,7 +308,7 @@ pub fn init(cx: &mut App) {
 }
 
 /// autoscan fork: no update reports go to hydra-api.
-const FORK_BUILD: bool = true;
+pub const FORK_BUILD: bool = true;
 
 /// The time between periodic checks for updates.
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(50 * 60);
@@ -348,7 +348,7 @@ fn recheck_pending() {
         return;
     };
     let dir = updater_dir();
-    let early_access = app::preference(EARLY_ACCESS_PREF);
+    let early_access = !FORK_BUILD && app::preference(EARLY_ACCESS_PREF);
     std::thread::Builder::new()
         .name("update: recheck".into())
         .spawn(move || {
@@ -406,7 +406,7 @@ pub fn check(_cx: &mut App) {
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
-    let early_access = app::preference(EARLY_ACCESS_PREF);
+    let early_access = !FORK_BUILD && app::preference(EARLY_ACCESS_PREF);
     let dir = updater_dir();
     let current = current_version();
     std::thread::Builder::new()
