@@ -38,6 +38,14 @@ pub fn acquire(
     let Ok(ns_name) = name.as_str().to_ns_name::<GenericNamespaced>() else {
         return Lock::Acquired;
     };
+    // autoscan fork: the official Hydra (another build on the same data
+    // folder) holds it: the player closes it, or this launch stops
+    if Stream::connect(ns_name.clone()).is_ok()
+        && let Some(other) = other_build()
+        && !close_other(&other)
+    {
+        return Lock::Forwarded;
+    }
     // Someone is listening: hand over the arguments, and let it take the
     // foreground (Windows only lets the foreground process do that).
     if let Ok(mut stream) = Stream::connect(ns_name.clone()) {
@@ -77,4 +85,100 @@ pub fn acquire(
         })
         .ok();
     Lock::Acquired
+}
+
+/// autoscan fork: a running Hydra that is another build than this one (the
+/// official Hydra, from its own folder): its process id and executable.
+fn other_build() -> Option<(sysinfo::Pid, std::path::PathBuf)> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let me = std::env::current_exe().ok()?;
+    let own = sysinfo::get_current_pid().ok()?;
+    let mut system = System::new().ok()?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    system.processes().iter().find_map(|(pid, process)| {
+        let exe = process.exe()?;
+        let name = exe.file_name()?.to_string_lossy().to_lowercase();
+        let hydra = name == "hydra neo.exe" || name == "hydra.exe" || name == "hydra";
+        // the same build is the ordinary second launch
+        (hydra && *pid != own && !same_file(exe, &me)).then(|| (*pid, exe.to_path_buf()))
+    })
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy()),
+    }
+}
+
+/// Asks to close the other build (before any window, so a system dialog,
+/// in the system's language: the app's isn't loaded yet). True once it is
+/// gone; false when the player cancels or it won't close.
+fn close_other((pid, exe): &(sysinfo::Pid, std::path::PathBuf)) -> bool {
+    // no logger yet: stderr
+    eprintln!(
+        "hydra: another build holds the data folder: {}",
+        exe.display()
+    );
+    let portuguese = sys_locale::get_locale().is_some_and(|l| l.to_lowercase().starts_with("pt"));
+    let (title, text, close, cancel) = if portuguese {
+        (
+            "Outro Hydra está aberto",
+            format!(
+                "O Hydra oficial (ou outra cópia) já está aberto e usa a mesma biblioteca:\n{}\n\nEste Hydra só abre com ele fechado.",
+                exe.display()
+            ),
+            "Fechar o outro Hydra",
+            "Cancelar",
+        )
+    } else {
+        (
+            "Another Hydra is open",
+            format!(
+                "The official Hydra (or another copy) is already open and uses the same library:\n{}\n\nThis Hydra only opens once it's closed.",
+                exe.display()
+            ),
+            "Close the other Hydra",
+            "Cancel",
+        )
+    };
+    let answer = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title(title)
+        .set_description(text)
+        .set_buttons(rfd::MessageButtons::OkCancelCustom(
+            close.to_string(),
+            cancel.to_string(),
+        ))
+        .show();
+    if answer != rfd::MessageDialogResult::Custom(close.to_string()) {
+        return false;
+    }
+    let mut system = match sysinfo::System::new() {
+        Ok(system) => system,
+        Err(_) => return false,
+    };
+    let refresh = |system: &mut sysinfo::System| {
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[*pid]), true)
+    };
+    refresh(&mut system);
+    if let Some(process) = system.process(*pid) {
+        process.kill();
+    }
+    // its lock goes with it
+    for _ in 0..50 {
+        refresh(&mut system);
+        if system.process(*pid).is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    false
 }
