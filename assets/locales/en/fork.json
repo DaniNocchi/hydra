@@ -28,6 +28,7 @@
     "auto_scan_no": "No",
     "auto_scan_added_title": "Game added",
     "auto_scan_added_body": "{{title}} was added to your library.",
-    "auto_scan_added_many": "{{count}} games were added to your library."
+    "auto_scan_added_many": "{{count}} games were added to your library.",
+    "fork_version": "Hydra {{version}} · Auto Scan build {{build}}"
   }
 }

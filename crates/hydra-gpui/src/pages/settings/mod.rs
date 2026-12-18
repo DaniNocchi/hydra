@@ -51,6 +51,18 @@ const SETTINGS_RADIUS: f32 = 8.0;
 const SETTINGS_INNER_RADIUS: f32 = SETTINGS_RADIUS - 1.0;
 const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
+/// autoscan fork: "Hydra 5.0.2 · Auto Scan build 2" at the sidebar's foot.
+fn fork_version_label() -> SharedString {
+    let full = hydra_update::fork_version(hydra_core::config::app_version());
+    let (version, build) = full
+        .split_once("+autoscan.")
+        .unwrap_or((full.as_str(), "0"));
+    crate::app::tr_with(
+        "settings.fork_version",
+        &[("version", version.into()), ("build", build.into())],
+    )
+}
+
 /// The categories in order (no Big Picture category).
 fn categories(cx: &gpui::App) -> Vec<(&'static str, SharedString, &'static str)> {
     let mut list = vec![
@@ -2340,7 +2352,17 @@ impl Render for SettingsPage {
                                 .flex()
                                 .flex_col()
                                 .gap(px(8.))
-                                .children(sidebar_items),
+                                .children(sidebar_items)
+                                // autoscan fork: which fork build this is
+                                .child(
+                                    div()
+                                        .mt_auto()
+                                        .pt(px(8.))
+                                        .pl(px(12.))
+                                        .text_size(px(theme::TINY_SIZE))
+                                        .text_color(hex(theme::SUBTLE))
+                                        .child(fork_version_label()),
+                                ),
                         )
                         // div.settings__panel (the scroll is its overflow)
                         .child(
