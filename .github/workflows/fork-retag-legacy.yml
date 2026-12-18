@@ -32,17 +32,26 @@ jobs:
           set -euo pipefail
           [ -n "$GH_TOKEN" ] || { echo "::error::the FORK_SYNC_TOKEN secret isn't set"; exit 1; }
           # upstream's 5.0.2, the base of the first snapshot
+          git fetch -q --tags --force origin
           previous=v5.0.2
+          prev_tag=v5.0.2
           git rev-parse -q --verify "refs/tags/$previous" >/dev/null || previous=""
           for n in 1 2 3 4 5 6; do
             old="v5.0.2-autoscan.$n"
             new=$(printf 'v5.0.2-01-Snapshot.%02d' "$n")
-            if ! git rev-parse -q --verify "refs/tags/$old" >/dev/null; then
-              echo "$old: gone (already renamed?)"
-              previous=$new
-              continue
+            if git rev-parse -q --verify "refs/tags/$old" >/dev/null; then
+              sha=$(git rev-list -n1 "$old")
+              # through the API, not git push: the release moves to the new
+              # tag, made on the same commit
+              gh release edit "$old" --repo "$GITHUB_REPOSITORY" \
+                --tag "$new" --target "$sha" --title "$new" \
+                --prerelease --latest=false
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old" || echo "::warning::couldn't delete the tag $old"
+            else
+              # already renamed: its tag, for the notes
+              git fetch -q origin "refs/tags/$new:refs/tags/$new"
+              sha=$(git rev-list -n1 "$new")
             fi
-            sha=$(git rev-list -n1 "$old")
             {
               echo "## What's Changed"
               echo
@@ -50,18 +59,14 @@ jobs:
                 git log --first-parent --format='- %s (%h)' "$previous..$sha" \
                   | grep -vE '^- Merge (remote-tracking )?branch |^- Merge pull request ' || echo "- Same code as the snapshot before, built again"
                 echo
-                echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$new"
+                echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$prev_tag...$new"
               else
                 echo "- First snapshot of the fork, based on Hydra 5.0.2"
               fi
             } > notes.md
             cat notes.md
-            # through the API, not git push (GitHub refuses the workflow
-            # token's tag pushes on commits that touch workflows): the
-            # release moves to the new tag, made on the same commit
-            gh release edit "$old" --repo "$GITHUB_REPOSITORY" \
-              --tag "$new" --target "$sha" --title "$new" --notes-file notes.md \
-              --prerelease --latest=false
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old" || echo "::warning::couldn't delete the tag $old"
-            previous=$new
+            gh release edit "$new" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            # the next one's notes start at this commit
+            previous=$sha
+            prev_tag=$new
           done
