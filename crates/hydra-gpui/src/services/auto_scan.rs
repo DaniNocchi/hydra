@@ -447,12 +447,28 @@ fn on_event(result: notify::Result<notify::Event>) {
     if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
         return;
     }
+    // a folder moved or copied in whole: no event for the files inside it,
+    // so a folder holding executables counts like a new executable
+    let arrived = matches!(
+        event.kind,
+        EventKind::Create(_) | EventKind::Modify(notify::event::ModifyKind::Name(_))
+    );
+    let folders: Vec<&PathBuf> = event
+        .paths
+        .iter()
+        .filter(|p| arrived && !is_exe(p) && has_executable(p, 0))
+        .collect();
     with_state(|s| {
         for path in &event.paths {
             if !is_exe(path) {
                 continue;
             }
             if let Some(folder) = game_folder(&s.watched, path) {
+                s.pending.insert(folder, now);
+            }
+        }
+        for path in folders {
+            if let Some(folder) = arrived_folder(&s.watched, path) {
                 s.pending.insert(folder, now);
             }
         }
@@ -470,6 +486,29 @@ fn on_event(result: notify::Result<notify::Event>) {
 fn is_exe(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+}
+
+/// A folder with an executable at most 3 levels down.
+fn has_executable(path: &Path, depth: usize) -> bool {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => depth < 3 && has_executable(&path, depth + 1),
+            Ok(_) => is_exe(&path),
+            Err(_) => false,
+        }
+    })
+}
+
+/// The game folder of a folder that arrived: itself when it's right inside
+/// a watched folder, else the one inside the watched folder that holds it.
+fn arrived_folder(watched: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    let root = watched.iter().find(|r| path.starts_with(r))?;
+    let first = path.strip_prefix(root).ok()?.components().next()?;
+    Some(root.join(first))
 }
 
 /// The folder right inside the watched folder that holds `path` (the game's
@@ -525,6 +564,21 @@ mod tests {
             take_settled(Instant::now() + QUIET),
             vec![root.join("Game")]
         );
+        // a whole game folder moved in: its executables raise no event
+        let outside = root.with_extension("outside");
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(outside.join("Moved/bin")).unwrap();
+        std::fs::write(outside.join("Moved/bin/moved.exe"), b"x").unwrap();
+        std::fs::rename(outside.join("Moved"), root.join("Moved")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while with_state(|s| s.pending.is_empty()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            take_settled(Instant::now() + QUIET),
+            vec![root.join("Moved")]
+        );
+        let _ = std::fs::remove_dir_all(&outside);
         // the game folder leaves: the executables get checked once quiet
         std::fs::remove_dir_all(root.join("Game")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
