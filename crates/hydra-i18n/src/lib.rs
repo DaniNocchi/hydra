@@ -33,6 +33,17 @@ static SOURCES: &[(&str, &str)] = locales!(
     "lv", "vi", "ja", "sl",
 );
 
+/// The fork's own strings (`assets/locales/<lang>/fork.json`), kept apart
+/// from upstream's translation.json so upstream syncs never conflict there.
+/// Languages without one fall back to English like any missing key.
+static FORK_SOURCES: &[(&str, &str)] = &[
+    ("en", include_str!("../../../assets/locales/en/fork.json")),
+    (
+        "pt-BR",
+        include_str!("../../../assets/locales/pt-BR/fork.json"),
+    ),
+];
+
 /// Language codes Hydra has translations for.
 pub fn languages() -> impl Iterator<Item = &'static str> {
     SOURCES.iter().map(|(code, _)| *code)
@@ -74,6 +85,9 @@ fn table(code: &str) -> Option<&'static Table> {
     let index = SOURCES.iter().position(|(c, _)| *c == code)?;
     Some(tables[index].get_or_init(|| {
         let mut table = parse(SOURCES[index].1);
+        if let Some((_, json)) = FORK_SOURCES.iter().find(|(c, _)| *c == code) {
+            table.strings.extend(parse(json).strings);
+        }
         // The `big_picture` namespace, for the languages Big Picture has a
         // locale file for
         big_picture::add_format_resources(code, &mut table.strings);
@@ -528,4 +542,20 @@ pub fn spans_to_markdown(spans: &[Span]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::I18n;
+
+    #[test]
+    fn fork_strings_load_beside_upstream_ones() {
+        let pt = I18n::new("pt-BR");
+        assert_eq!(pt.t("settings.auto_scan_yes"), "Sim");
+        assert_eq!(pt.t("header.update_patch_short"), "Patch");
+        // Upstream keys in the same namespace are still there
+        assert_ne!(pt.t("settings.behavior"), "settings.behavior");
+        // A language without fork.json falls back to English
+        assert_eq!(I18n::new("de").t("settings.auto_scan_no"), "No");
+    }
 }
