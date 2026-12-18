@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Problem with official Hydra
+    url: https://github.com/hydralauncher/hydra
+    about: Bugs that also happen in official Hydra belong to the official project, not this fork.

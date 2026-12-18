@@ -71,7 +71,7 @@ The fork's executable isn't code-signed with a paid certificate, so Windows Smar
 ### Linux
 
 > [!WARNING]
-> **The Linux builds haven't been tested yet.** If you try them, please [open an issue](https://github.com/DaniNocchi/hydra/issues) saying what worked and what didn't (your distro, AppImage/deb/rpm, and the log from `~/.config/hydralauncher-native/logs`).
+> **The Linux builds haven't been tested yet.** If you try them, please [open an issue](https://github.com/DaniNocchi/hydra/issues/new?template=linux.yml) saying what worked and what didn't (your distro, AppImage/deb/rpm, and the log from `~/.config/hydralauncher-native/logs`).
 
 1. Download the latest `Hydra-Neo-...-x86_64.AppImage` (or the `.deb` / `.rpm`) from [Releases](https://github.com/DaniNocchi/hydra/releases).
 2. AppImage: `chmod +x Hydra-Neo-*.AppImage` and run it. The Patch button updates the AppImage in place. deb: `sudo apt install ./Hydra-Neo-*.deb`. rpm: `sudo dnf install ./Hydra-Neo-*.rpm`. The deb and rpm update by installing the new one.

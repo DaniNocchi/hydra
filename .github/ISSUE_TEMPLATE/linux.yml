@@ -1,0 +1,47 @@
+name: Linux feedback
+description: Tried the Linux build? Tell us what worked and what didn't, good or bad.
+labels: [linux]
+body:
+  - type: markdown
+    attributes:
+      value: The Linux builds haven't been tested yet, so any report helps, even "everything works".
+  - type: input
+    id: distro
+    attributes:
+      label: Distro and desktop
+      description: e.g. Ubuntu 24.04 GNOME, Arch KDE, Fedora 41.
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Format
+      options: [AppImage, deb, rpm]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Fork version
+      description: Shown at the bottom of the Settings sidebar.
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What worked?
+      options:
+        - label: Installs and opens
+        - label: Catalogue and library load
+        - label: Downloading and launching a game
+        - label: Auto Scan finds a new game
+        - label: Patch button updates the app
+  - type: textarea
+    id: notes
+    attributes:
+      label: What didn't work?
+      description: Anything broken, ugly or missing.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`~/.config/hydralauncher-native/logs` (remove anything personal first)."
+      render: text

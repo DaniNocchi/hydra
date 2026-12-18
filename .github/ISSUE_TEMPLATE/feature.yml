@@ -1,0 +1,21 @@
+name: Feature request
+description: An idea for the Auto Scan fork.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Auto Scan
+        - Updater
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What problem it solves and how you imagine it working.
+    validations:
+      required: true
