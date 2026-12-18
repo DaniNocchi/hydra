@@ -489,6 +489,14 @@ impl Shell {
         ] {
             sub.detach();
         }
+        // autoscan fork: found games waiting for a Yes or No are asked
+        // about when Hydra comes up (from the tray too)
+        cx.observe_window_activation(window, |_: &mut Shell, window, cx| {
+            if window.is_window_active() {
+                cx.defer(crate::services::auto_scan::ask_next);
+            }
+        })
+        .detach();
         if crate::autoscroll::Autoscroll::enabled() {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() && this.autoscroll.take().is_some() {

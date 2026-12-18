@@ -233,11 +233,19 @@ fn link(folders: &[PathBuf]) -> bool {
     }
 }
 
-/// "New game detected": a click brings Hydra up with the Yes/No.
-/// Translations work on the UI thread only: built there.
+/// "New game detected": with Hydra on screen the Yes/No opens right away
+/// (a notification is easy to miss); else a notification whose click
+/// brings Hydra up with it. Translations work on the UI thread only: built
+/// there.
 fn notify_found(found: &[auto_scan::Proposal]) {
     let found = found.to_vec();
-    ui_thread::invoke(move |_| notify_found_now(&found));
+    ui_thread::invoke(move |cx| {
+        if crate::shell::main_window_visible(cx) {
+            ask_next(cx);
+        } else {
+            notify_found_now(&found);
+        }
+    });
 }
 
 fn notify_found_now(found: &[auto_scan::Proposal]) {
