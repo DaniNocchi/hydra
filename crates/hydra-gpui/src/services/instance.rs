@@ -127,37 +127,32 @@ fn close_other((pid, exe): &(sysinfo::Pid, std::path::PathBuf)) -> bool {
         exe.display()
     );
     let portuguese = sys_locale::get_locale().is_some_and(|l| l.to_lowercase().starts_with("pt"));
-    let (title, text, close, cancel) = if portuguese {
+    // Yes/No: Windows' plain message box ignores custom button labels (it
+    // showed OK/Cancel, and OK did nothing), so the question is in the text
+    let (title, text) = if portuguese {
         (
             "Outro Hydra está aberto",
             format!(
-                "O Hydra oficial (ou outra cópia) já está aberto e usa a mesma biblioteca:\n{}\n\nEste Hydra só abre com ele fechado.",
+                "O Hydra oficial (ou outra cópia) já está aberto e usa a mesma biblioteca:\n{}\n\nEste Hydra só abre com ele fechado. Fechar o outro e abrir este?",
                 exe.display()
             ),
-            "Fechar o outro Hydra",
-            "Cancelar",
         )
     } else {
         (
             "Another Hydra is open",
             format!(
-                "The official Hydra (or another copy) is already open and uses the same library:\n{}\n\nThis Hydra only opens once it's closed.",
+                "The official Hydra (or another copy) is already open and uses the same library:\n{}\n\nThis Hydra only opens once it's closed. Close it and open this one?",
                 exe.display()
             ),
-            "Close the other Hydra",
-            "Cancel",
         )
     };
     let answer = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Warning)
         .set_title(title)
         .set_description(text)
-        .set_buttons(rfd::MessageButtons::OkCancelCustom(
-            close.to_string(),
-            cancel.to_string(),
-        ))
+        .set_buttons(rfd::MessageButtons::YesNo)
         .show();
-    if answer != rfd::MessageDialogResult::Custom(close.to_string()) {
+    if answer != rfd::MessageDialogResult::Yes {
         return false;
     }
     let mut system = match sysinfo::System::new() {

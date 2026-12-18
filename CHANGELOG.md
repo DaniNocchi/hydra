@@ -11,6 +11,7 @@ release's own heading.
 
 ## Next release
 
+- Windows: the "Another Hydra is open" box now asks Yes/No; before, its OK button didn't close the other Hydra.
 - Windows: Settings → Apps shows the fork's full version (like 5.0.2-02) and keeps it current after each Patch.
 
 ## v5.0.2-01 (2026-12-18)
