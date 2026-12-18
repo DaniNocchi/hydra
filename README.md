@@ -24,12 +24,12 @@ Everything from the official Hydra stays the same. On top of it:
 Install or extract a game into one of your watched folders and Hydra notices it on its own. No need to press **Scan** in the library. Auto Scan is **off by default**: turn it on in **Settings → Auto Scan**.
 
 - **Asks first (by default).** A Windows notification says a new game was detected; click it and Hydra asks **Yes** or **No**. Say No and you won't be asked about that game again. Turn **Ask before adding new games** off and it adds the game straight away and tells you.
-- **Only games Hydra's catalogue knows.** Anything Hydra doesn't recognize is left alone.
+- **Only games Hydra's catalogue knows.** A game is recognized by its `.exe` name (Hydra's list of game executables). When no game uses any `.exe` in a folder, the folder's name is looked up in the catalogue, and only an exact title match counts. Those games are always asked about, even with asking turned off. Anything else is left alone.
 - **Finds the executable** of games already in your library that don't have one yet.
 - **Respects your choices.** A game you removed from the library is never added back.
 - **Light on your PC.** It doesn't walk your drives on a timer. Instead it uses:
   - **Folder notifications** from Windows: when a new `.exe` shows up in a watched folder, it waits until the folder has been quiet for 60 seconds (so a game still extracting isn't scanned half-way), then scans only that game's folder.
-  - **The process watcher**: when you start a game Hydra knows, it gets linked right away.
+  - **The process watcher** (part of the official Hydra, always on): when you start a game that's already in your library, its `.exe` gets linked right away. It doesn't add new games.
   - **A periodic scan** (every 60 minutes by default) that only opens folders whose contents changed since last time, using an index of folder timestamps kept in Hydra's own database. Nothing is written into your game folders.
   - **An uninstall check**: a few seconds after something leaves a watched folder, and every 30 minutes by default, games whose `.exe` is gone are marked as not installed (they stay in your library).
 - **Pauses while you play.** The periodic scan and the 30-minute uninstall check wait until your game closes. The folder notifications and the process watcher keep running.

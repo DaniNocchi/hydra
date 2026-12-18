@@ -62,6 +62,7 @@ pub mod save_gate;
 pub mod scan;
 // autoscan fork
 pub mod auto_scan;
+pub mod auto_scan_names;
 pub mod screenshots;
 pub mod social;
 pub mod souvenir_sync;

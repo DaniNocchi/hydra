@@ -283,15 +283,34 @@ pub fn save_index(db: &Db, index: &Index) {
 
 /// Links library games found in `folders` to their executables and adds
 /// the catalogue games found there, or (`ask`) keeps them waiting for the
-/// player's answer ([`pending`]).
+/// player's answer ([`pending`]). Game folders no known executable explains
+/// are looked up by name and always asked about
+/// ([`crate::auto_scan_names`]); `roots` are the watched folders.
 pub fn link(
     db: &Arc<Db>,
     api: &Arc<HydraApi>,
     folders: &[PathBuf],
+    roots: &[PathBuf],
     ask: bool,
     cancel: &AtomicBool,
 ) -> Result<Found, ScanError> {
-    scan_folders(db, api, folders, true, ask, cancel)
+    let mut found = scan_folders(db, api, folders, true, ask, cancel)?;
+    let waiting = pending(db);
+    let unknown = crate::auto_scan_names::unknown_folders(db, folders, roots, &waiting, cancel);
+    if !unknown.is_empty() {
+        let mut skip: std::collections::HashSet<String> =
+            scan::removed_ids(db).into_iter().collect();
+        skip.extend(declined(db));
+        skip.extend(waiting.iter().map(|p| p.object_id.clone()));
+        let by_name = crate::auto_scan_names::look_up(db, api, &unknown, &skip, cancel);
+        if !by_name.is_empty() {
+            let mut all = waiting;
+            all.extend(by_name.iter().cloned());
+            save_pending(db, &all);
+            found.proposed.extend(by_name);
+        }
+    }
+    Ok(found)
 }
 
 /// The scan behind [`link`]; `add` off only links (the tests, which have

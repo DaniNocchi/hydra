@@ -204,8 +204,15 @@ fn periodic(roots: &[PathBuf]) {
 /// the scan ran.
 fn link(folders: &[PathBuf]) -> bool {
     let (db, api) = (app::db(), app::api());
-    let ask = settings().ask;
-    match auto_scan::link(&db, &api, folders, ask, &AtomicBool::new(false)) {
+    let settings = settings();
+    match auto_scan::link(
+        &db,
+        &api,
+        folders,
+        &settings.folders,
+        settings.ask,
+        &AtomicBool::new(false),
+    ) {
         Ok(found) => {
             if !found.linked.is_empty() || !found.added.is_empty() {
                 super::achievements::after_scan(&found.linked, &found.added);
