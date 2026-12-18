@@ -1,0 +1,18 @@
+name: Question
+description: Not sure how something in the fork works? Ask here.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: Check the [README](https://github.com/DaniNocchi/hydra#readme) first, most things about Auto Scan and updates are explained there.
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Fork version (if it matters)
+      description: Shown at the bottom of the Settings sidebar.
