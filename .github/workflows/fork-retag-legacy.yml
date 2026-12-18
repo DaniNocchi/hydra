@@ -28,8 +28,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # upstream's 5.0.2, the base of the first snapshot
           previous=v5.0.2
           git rev-parse -q --verify "refs/tags/$previous" >/dev/null || previous=""
@@ -55,11 +53,12 @@ jobs:
               fi
             } > notes.md
             cat notes.md
-            git tag -f "$new" "$sha"
-            git push -f origin "refs/tags/$new"
+            # through the API, not git push (GitHub refuses the workflow
+            # token's tag pushes on commits that touch workflows): the
+            # release moves to the new tag, made on the same commit
             gh release edit "$old" --repo "$GITHUB_REPOSITORY" \
-              --tag "$new" --title "$new" --notes-file notes.md \
+              --tag "$new" --target "$sha" --title "$new" --notes-file notes.md \
               --prerelease --latest=false
-            git push origin ":refs/tags/$old"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old" || echo "::warning::couldn't delete the tag $old"
             previous=$new
           done
