@@ -280,12 +280,11 @@ fn prepare() -> bool {
         return false;
     };
     let language = app::i18n().language().to_string();
-    let Some(identity) = cw::identity_from_user(
-        &user,
-        hydra_core::config::is_staging(),
-        &language,
-        hydra_core::config::app_version(),
-    ) else {
+    // autoscan fork: support sees the chat comes from the fork
+    let version = hydra_update::fork_version(hydra_core::config::app_version());
+    let Some(identity) =
+        cw::identity_from_user(&user, hydra_core::config::is_staging(), &language, &version)
+    else {
         return false;
     };
     let user_id = user

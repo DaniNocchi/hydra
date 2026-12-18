@@ -50,7 +50,7 @@ jobs:
       build: ${{ steps.next.outputs.build }}
     steps:
       # the next fork build number: one more than the highest release tag
-      # (v<version>-autoscan.<n>), so every build sorts after the last one
+      # (v<version>-autoscan.<n>), so every release sorts after the last one
       - name: Next build number
         id: next
         env:
@@ -59,7 +59,11 @@ jobs:
           set -euo pipefail
           highest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
             | sed -n 's/^v.*-autoscan\.\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)
-          echo "build=$(( ${highest:-0} + 1 ))" >> "$GITHUB_OUTPUT"
+          # a test build (push) keeps the last release's number, so the next
+          # release still shows up as a Patch in it
+          step=1
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then step=0; fi
+          echo "build=$(( ${highest:-0} + step ))" >> "$GITHUB_OUTPUT"
 
   windows:
     name: Windows zip

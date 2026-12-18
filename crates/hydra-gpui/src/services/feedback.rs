@@ -254,7 +254,8 @@ fn payload(report: &Report, locale: &str, logs_size: Option<usize>) -> Value {
         "kind": report.kind.api_value(),
         "title": report.title,
         "descriptionHtml": report.description_html,
-        "hydraVersion": hydra_core::config::app_version(),
+        // autoscan fork: the Hydra team sees the report is from the fork
+        "hydraVersion": hydra_update::fork_version(hydra_core::config::app_version()),
         "route": report.route,
         "systemInfo": system_info(report.gpu.as_deref(), locale),
     });

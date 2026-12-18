@@ -113,12 +113,16 @@ static NOTIFIED: AtomicBool = AtomicBool::new(false);
 /// Set by [`on_start`], so quitting (after the app core is gone) still
 /// finds it.
 static UPDATER_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// autoscan fork: its own updater folder. The data folder is shared with
+/// the official Hydra, and each would otherwise install the update the
+/// other staged (the official build over the fork, or the other way).
+const FORK_UPDATER_DIR: &str = "updater-autoscan";
 
 fn updater_dir() -> PathBuf {
     UPDATER_DIR
         .get()
         .cloned()
-        .unwrap_or_else(|| app::core().native_dir.join("updater"))
+        .unwrap_or_else(|| app::core().native_dir.join(FORK_UPDATER_DIR))
 }
 
 /// autoscan fork: the version the updater compares and stages under,
@@ -135,7 +139,7 @@ const CONFIRM_AFTER: Duration = Duration::from_secs(60);
 /// when the old build was started instead: exit at once.
 pub fn on_start(user_data: &std::path::Path) -> bool {
     let current = &current_version();
-    let dir = UPDATER_DIR.get_or_init(|| user_data.join("updater"));
+    let dir = UPDATER_DIR.get_or_init(|| user_data.join(FORK_UPDATER_DIR));
     hydra_update::health::on_start(dir, current) == hydra_update::health::Start::RolledBack
 }
 
