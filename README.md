@@ -61,10 +61,10 @@ New official Hydra versions are merged into the fork automatically, built and re
 
 ### Windows
 
-1. Download the latest `Hydra-Neo-...-windows-x64.zip` from [Releases](https://github.com/DaniNocchi/hydra/releases).
-2. Extract it anywhere, for example `C:\Games\HydraFork`.
+1. Download the latest `Hydra-Neo-...-windows-x64-setup.exe` from [Releases](https://github.com/DaniNocchi/hydra/releases) and run it (no admin needed; it installs to `%LOCALAPPDATA%\Programs\Hydra Autoscan`, with a Start menu shortcut and an uninstaller).
+2. Or take the `...-windows-x64.zip` instead and extract it anywhere, for example `C:\Games\HydraFork`.
 3. **Close the official Hydra first.** Both use the same data folder, so your library and settings carry over.
-4. Run `Hydra\Hydra Neo.exe`.
+4. Zip: run `Hydra\Hydra Neo.exe`. Both update through the Patch button.
 
 The fork's executable isn't code-signed with a paid certificate, so Windows SmartScreen will warn you the first time: click **More info → Run anyway**.
 

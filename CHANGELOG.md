@@ -26,6 +26,7 @@ First release of the fork, based on Hydra 5.0.2.
 - The fork updates from its own GitHub releases, signed with the fork's key. The **Patch** button in the title bar downloads and installs only when clicked.
 - **Get snapshots** (Settings → General → Updates) also offers the test builds.
 - The official updater, early access and update reports are off; the fork sends no reports.
+- Windows: an installer (per user, no admin, Start menu shortcut, uninstaller) besides the zip.
 - Linux: AppImage (updates through Patch), deb and rpm.
 
 ### Other
