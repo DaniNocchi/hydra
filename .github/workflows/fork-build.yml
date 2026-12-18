@@ -263,6 +263,10 @@ jobs:
     runs-on: ubuntu-24.04
     container: ubuntu:24.04
     timeout-minutes: 180
+    # the container's default shell is sh, which has no pipefail
+    defaults:
+      run:
+        shell: bash
     env:
       ZIGLANG_VERSION: "0.14.1"
       ZIGBUILD_VERSION: "0.20.1"
