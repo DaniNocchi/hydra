@@ -27,7 +27,7 @@ First release of the fork, based on Hydra 5.0.2.
 - **Get snapshots** (Settings → General → Updates) also offers the test builds.
 - The official updater, early access and update reports are off; the fork sends no reports.
 - Windows: an installer (per user, no admin, Start menu shortcut, uninstaller) besides the zip.
-- Linux: AppImage (updates through Patch), deb and rpm.
+- Linux: AppImage (updates through Patch), deb and rpm. **Not tested yet**: feedback welcome through the Linux feedback issue form.
 
 ### Other
 - The settings sidebar shows the fork's version.
