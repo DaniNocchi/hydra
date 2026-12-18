@@ -25,9 +25,12 @@ jobs:
 
       - name: Rename the releases
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Dani's sync token (contents + workflows): GitHub refuses the
+          # workflow token's new tags here
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
         run: |
           set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::the FORK_SYNC_TOKEN secret isn't set"; exit 1; }
           # upstream's 5.0.2, the base of the first snapshot
           previous=v5.0.2
           git rev-parse -q --verify "refs/tags/$previous" >/dev/null || previous=""
