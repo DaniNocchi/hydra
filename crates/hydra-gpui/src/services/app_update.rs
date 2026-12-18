@@ -246,6 +246,8 @@ pub fn init(cx: &mut App) {
         changed_at: Instant::now(),
     });
     cx.set_global(UpdateGlobal(entity));
+    // autoscan fork: the version Windows shows for the installed copy
+    crate::services::installed_version::sync();
     if let Ok(state) = std::env::var("HYDRA_DEV_UPDATE_STATE") {
         dev_state(&state, cx);
         return;

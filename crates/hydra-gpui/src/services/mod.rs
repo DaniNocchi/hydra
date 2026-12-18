@@ -48,6 +48,7 @@ pub mod gamification;
 pub mod help;
 #[cfg_attr(target_os = "linux", path = "hoster_browser/linux.rs")]
 pub mod hoster_browser;
+pub mod installed_version;
 pub mod installer;
 pub mod instance;
 pub mod leaderboard_notifications;

@@ -7,7 +7,7 @@
 ; Hydra's data (library, settings) lives elsewhere and is kept on
 ; uninstall.
 ;
-; iscc /DAppVersion=5.0.2 /DAppTag=v5.0.2-07 /DSourceDir=<the Hydra folder>
+; iscc /DAppVersion=5.0.2 /DAppTag=v5.0.2-07 (shown without the v) /DSourceDir=<the Hydra folder>
 ;      /DOutputName=<file name without .exe> /DOutputDir=<dir> hydra-fork.iss
 
 #ifndef AppVersion
@@ -16,11 +16,19 @@
 #ifndef AppTag
   #define AppTag AppVersion
 #endif
+; Settings > Apps shows the fork's version (5.0.2-07); the app keeps it
+; current after a Patch (services/installed_version.rs)
+#if Copy(AppTag, 1, 1) == "v"
+  #define ShownVersion Copy(AppTag, 2)
+#else
+  #define ShownVersion AppTag
+#endif
 
 [Setup]
 AppId={{6E1B8C52-3F0A-4C3B-9D1E-A7A5F0C2B9D4}
 AppName=Hydra Autoscan
-AppVersion={#AppVersion}
+AppVersion={#ShownVersion}
+VersionInfoVersion={#AppVersion}
 AppVerName=Hydra Autoscan {#AppTag}
 AppPublisher=DaniNocchi (unofficial fork of Hydra)
 AppPublisherURL=https://github.com/DaniNocchi/hydra

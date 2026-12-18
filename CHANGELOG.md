@@ -11,6 +11,8 @@ release's own heading.
 
 ## Next release
 
+- Windows: Settings → Apps shows the fork's full version (like 5.0.2-02) and keeps it current after each Patch.
+
 ## v5.0.2-01 (2026-12-18)
 
 First release of the fork, based on Hydra 5.0.2.
