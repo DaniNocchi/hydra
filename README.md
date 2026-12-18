@@ -54,7 +54,9 @@ The official updater is turned off. This fork updates only from **its own** [Rel
 
 New official Hydra versions are merged into the fork automatically, built and released by GitHub Actions, so the fork follows upstream without anyone building it by hand.
 
-## Install (Windows)
+## Install
+
+### Windows
 
 1. Download the latest `Hydra-Neo-...-windows-x64.zip` from [Releases](https://github.com/DaniNocchi/hydra/releases).
 2. Extract it anywhere, for example `C:\Games\HydraFork`.
@@ -63,7 +65,11 @@ New official Hydra versions are merged into the fork automatically, built and re
 
 The fork's executable isn't code-signed with a paid certificate, so Windows SmartScreen will warn you the first time: click **More info → Run anyway**.
 
-Only Windows builds are published. The code still builds on Linux; see [docs/development.md](docs/development.md).
+### Linux
+
+1. Download the latest `Hydra-Neo-...-x86_64.AppImage` (or the `.deb`) from [Releases](https://github.com/DaniNocchi/hydra/releases).
+2. AppImage: `chmod +x Hydra-Neo-*.AppImage` and run it. The Patch button updates the AppImage in place. deb: `sudo apt install ./Hydra-Neo-*.deb` (updates come as a new deb).
+3. As on Windows, close the official Hydra first: both use the same data folder.
 
 ## How the fork is built
 

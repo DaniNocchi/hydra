@@ -1,8 +1,9 @@
 name: Fork build (autoscan)
 
-# autoscan fork: builds the Windows zip on GitHub's own runners and publishes
-# it as a release of this fork, with the update info file the app reads
-# (latest.yml) and its Ed25519 signature (latest.yml.sig).
+# autoscan fork: builds the Windows zip and the Linux AppImage and deb on
+# GitHub's own runners and publishes them as a release of this fork, with
+# the update info files the app reads (latest.yml, latest-linux.yml) and
+# their Ed25519 signatures (.sig).
 #
 # Settings this needs (Settings > Secrets and variables > Actions):
 # - Variable HYDRA_UPDATE_PUBLIC_KEY (base64 of the raw 32-byte Ed25519
@@ -187,9 +188,172 @@ jobs:
           compression-level: 0
           path: dist/*.zip
 
+  linux:
+    name: Linux AppImage and deb
+    needs: version
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 180
+    env:
+      ZIGLANG_VERSION: "0.14.1"
+      ZIGBUILD_VERSION: "0.20.1"
+    steps:
+      # git before the checkout: the packages are named after the commit
+      - name: Install git
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git curl
+
+      - name: Check out Git repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      # the checkout belongs to another user inside the container
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install system packages
+        uses: ./.github/actions/linux-deps
+
+      - name: Install packaging tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: apt-get install -y --no-install-recommends python3 file
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      # the per-commit settings the official build uses outside releases
+      - name: Cargo settings
+        run: printf '\n' >> .cargo/config.toml && cat .github/cargo/per-commit.toml >> .cargo/config.toml
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fork-linux-${{ github.event_name == 'push' && 'debug' || 'release' }}-ubuntu-24.04
+          key: ffmpeg-${{ hashFiles('tools/package/build-ffmpeg-linux.sh') }}-profile-${{ hashFiles('Cargo.toml') }}
+          cache-bin: false
+          cache-on-failure: true
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
+
+      - name: Use sccache
+        run: |
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+          echo "RUSTC_WORKSPACE_WRAPPER=sccache" >> "$GITHUB_ENV"
+
+      # a pinned release, checked against its hash
+      - name: Download linuxdeploy
+        env:
+          LINUXDEPLOY_RELEASE: 1-alpha-20251107-1
+          LINUXDEPLOY_SHA256: c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/linuxdeploy-x86_64.AppImage" \
+            "https://github.com/linuxdeploy/linuxdeploy/releases/download/$LINUXDEPLOY_RELEASE/linuxdeploy-x86_64.AppImage"
+          echo "$LINUXDEPLOY_SHA256  $RUNNER_TEMP/linuxdeploy-x86_64.AppImage" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/linuxdeploy-x86_64.AppImage"
+          echo "LINUXDEPLOY=$RUNNER_TEMP/linuxdeploy-x86_64.AppImage" >> "$GITHUB_ENV"
+
+      - name: Install Windows cross-compilation tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
+          rustup target add x86_64-pc-windows-gnu i686-pc-windows-gnu
+
+      # Linux packages carry it (Epic prerequisites run through it)
+      - name: Build the Epic prerequisite runner
+        run: bash tools/package/build-epic-prerequisite-runner.sh
+
+      - name: Build the Wine helpers
+        run: bash tools/package/build-wine-helpers.sh
+
+      - name: Install zig and cargo-zigbuild
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv "$RUNNER_TEMP/zigbuild"
+          "$RUNNER_TEMP/zigbuild/bin/pip" install --no-cache-dir "ziglang==$ZIGLANG_VERSION" "cargo-zigbuild==$ZIGBUILD_VERSION"
+          echo "$RUNNER_TEMP/zigbuild/bin" >> "$GITHUB_PATH"
+
+      - name: Cache prepared Legendary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: legendary/linux/x64
+          key: legendary-linux-x64-${{ hashFiles('crates/hydra-epic/data/legendary-manifest.json', 'resources/legendary/**', 'tools/package/prepare-legendary.py') }}
+
+      - name: Cache Rust licenses
+        id: licenses-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/third-party-rust/THIRD-PARTY-RUST.html
+          key: third-party-rust-linux-${{ env.ABOUT_VERSION }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml', 'third_party/**', 'about.toml', 'about.hbs') }}
+
+      # a pinned release, checked against its hash
+      - name: Install cargo-about
+        if: steps.licenses-cache.outputs.cache-hit != 'true'
+        env:
+          CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+        run: |
+          name="cargo-about-$ABOUT_VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/$ABOUT_VERSION/$name.tar.gz"
+          echo "$CARGO_ABOUT_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - name: Generate Rust licenses
+        if: steps.licenses-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .cache/third-party-rust
+          cargo about generate --locked --fail -o .cache/third-party-rust/THIRD-PARTY-RUST.html about.hbs
+
+      - name: Build and package
+        env:
+          MAIN_VITE_API_URL: ${{ vars.MAIN_VITE_API_URL || 'https://api.hydralauncher.gg' }}
+          MAIN_VITE_AUTH_URL: ${{ vars.MAIN_VITE_AUTH_URL || 'https://auth.hydralauncher.gg' }}
+          MAIN_VITE_CHECKOUT_URL: ${{ vars.MAIN_VITE_CHECKOUT_URL || 'https://checkout.hydralauncher.gg' }}
+          HYDRA_UPDATE_PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
+          # the fork's own releases: the app reads latest-linux.yml from here
+          HYDRA_UPDATE_FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download
+          HYDRA_UPDATE_RELEASES_URL: https://github.com/${{ github.repository }}/releases/latest
+          HYDRA_FORK_BUILD: ${{ needs.version.outputs.build }}
+          TEST_BUILD: ${{ github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          if [ "$TEST_BUILD" != true ] && [ -z "$HYDRA_UPDATE_PUBLIC_KEY" ]; then
+            echo "::error::the HYDRA_UPDATE_PUBLIC_KEY variable isn't set"
+            exit 1
+          fi
+          set -- --out "$GITHUB_WORKSPACE/dist" --deb-level 1 \
+            --licenses-html "$GITHUB_WORKSPACE/.cache/third-party-rust/THIRD-PARTY-RUST.html"
+          # test builds: a debug AppImage only (faster)
+          if [ "$TEST_BUILD" = true ]; then
+            set -- "$@" --debug --formats appimage
+          fi
+          bash tools/package/package-linux.sh "$@"
+
+      - name: Keep the AppImage and the deb
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event_name == 'push' && 'fork-linux-x86_64-debug' || 'fork-linux-x86_64' }}
+          overwrite: true
+          retention-days: 3
+          compression-level: 0
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+
   release:
     name: Release
-    needs: [version, windows]
+    needs: [version, windows, linux]
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -210,9 +374,16 @@ jobs:
           name: fork-windows-x64
           path: dist
 
-      # latest.yml in electron-builder's format (crates/hydra-update/src/manifest.rs),
+      - name: Download the AppImage and the deb
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fork-linux-x86_64
+          path: dist
+
+      # latest.yml (Windows) and latest-linux.yml (the AppImage) in
+      # electron-builder's format (crates/hydra-update/src/manifest.rs),
       # signed with the fork's key: the app refuses an unsigned or changed one
-      - name: Write and sign latest.yml
+      - name: Write and sign the update info files
         env:
           FORK_SIGNING_KEY: ${{ secrets.FORK_SIGNING_KEY }}
           PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
@@ -223,14 +394,27 @@ jobs:
             echo "::error::FORK_SIGNING_KEY (secret) or HYDRA_UPDATE_PUBLIC_KEY (variable) isn't set"
             exit 1
           fi
-          zip=$(ls dist/*.zip)
-          [ "$(echo "$zip" | wc -l)" = 1 ] || { echo "::error::expected one zip in dist"; exit 1; }
-          name=$(basename "$zip")
           version="$(tr -d '[:space:]' < VERSION)+autoscan.$BUILD"
-          sha512=$(openssl dgst -sha512 -binary "$zip" | base64 -w0)
-          size=$(stat -c %s "$zip")
           date=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-          cat > dist/latest.yml <<EOF
+          key="$RUNNER_TEMP/signing-key.pem"
+          ( umask 077; printf '%s\n' "$FORK_SIGNING_KEY" > "$key" )
+          trap 'rm -f "$key"' EXIT
+          # the key must match the public half the app carries
+          derived=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)
+          if [ "$derived" != "$PUBLIC_KEY" ]; then
+            echo "::error::FORK_SIGNING_KEY doesn't match HYDRA_UPDATE_PUBLIC_KEY: the app would refuse this release"
+            exit 1
+          fi
+          # write_info <info file> <package glob>
+          write_info() {
+            local info=$1 file
+            file=$(ls dist/$2)
+            [ "$(echo "$file" | wc -l)" = 1 ] || { echo "::error::expected one $2 in dist"; exit 1; }
+            local name sha512 size
+            name=$(basename "$file")
+            sha512=$(openssl dgst -sha512 -binary "$file" | base64 -w0)
+            size=$(stat -c %s "$file")
+            cat > "dist/$info" <<EOF
           version: $version
           files:
             - url: $name
@@ -240,20 +424,14 @@ jobs:
           sha512: $sha512
           releaseDate: '$date'
           EOF
-          key="$RUNNER_TEMP/signing-key.pem"
-          ( umask 077; printf '%s\n' "$FORK_SIGNING_KEY" > "$key" )
-          openssl pkeyutl -sign -inkey "$key" -rawin -in dist/latest.yml -out "$RUNNER_TEMP/latest.sig"
-          base64 -w0 "$RUNNER_TEMP/latest.sig" > dist/latest.yml.sig
-          # the key must match the public half the app carries
-          derived=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)
-          rm -f "$key"
-          if [ "$derived" != "$PUBLIC_KEY" ]; then
-            echo "::error::FORK_SIGNING_KEY doesn't match HYDRA_UPDATE_PUBLIC_KEY: the app would refuse this release"
-            exit 1
-          fi
+            openssl pkeyutl -sign -inkey "$key" -rawin -in "dist/$info" -out "$RUNNER_TEMP/info.sig"
+            base64 -w0 "$RUNNER_TEMP/info.sig" > "dist/$info.sig"
+            cat "dist/$info"
+          }
+          write_info latest.yml '*.zip'
+          write_info latest-linux.yml '*.AppImage'
           echo "VERSION_FULL=$version" >> "$GITHUB_ENV"
           echo "TAG=v$(tr -d '[:space:]' < VERSION)-autoscan.$BUILD" >> "$GITHUB_ENV"
-          cat dist/latest.yml
 
       - name: Publish the release
         env:
@@ -279,7 +457,8 @@ jobs:
             fi
           } > notes.md
           cat notes.md
-          gh release create "$TAG" dist/*.zip dist/latest.yml dist/latest.yml.sig \
+          gh release create "$TAG" dist/*.zip dist/*.AppImage dist/*.deb \
+            dist/latest.yml dist/latest.yml.sig dist/latest-linux.yml dist/latest-linux.yml.sig \
             --repo "$GITHUB_REPOSITORY" \
             --target "$(git rev-parse HEAD)" \
             --title "$TAG" \
