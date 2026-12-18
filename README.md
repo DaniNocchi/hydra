@@ -67,8 +67,8 @@ The fork's executable isn't code-signed with a paid certificate, so Windows Smar
 
 ### Linux
 
-1. Download the latest `Hydra-Neo-...-x86_64.AppImage` (or the `.deb`) from [Releases](https://github.com/DaniNocchi/hydra/releases).
-2. AppImage: `chmod +x Hydra-Neo-*.AppImage` and run it. The Patch button updates the AppImage in place. deb: `sudo apt install ./Hydra-Neo-*.deb` (updates come as a new deb).
+1. Download the latest `Hydra-Neo-...-x86_64.AppImage` (or the `.deb` / `.rpm`) from [Releases](https://github.com/DaniNocchi/hydra/releases).
+2. AppImage: `chmod +x Hydra-Neo-*.AppImage` and run it. The Patch button updates the AppImage in place. deb: `sudo apt install ./Hydra-Neo-*.deb`. rpm: `sudo dnf install ./Hydra-Neo-*.rpm`. The deb and rpm update by installing the new one.
 3. As on Windows, close the official Hydra first: both use the same data folder.
 
 ## How the fork is built
