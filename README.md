@@ -28,7 +28,7 @@ Install or extract a game into one of your watched folders and Hydra notices it 
 - **Finds the executable** of games already in your library that don't have one yet.
 - **Respects your choices.** A game you removed from the library is never added back.
 - **Light on your PC.** It doesn't walk your drives on a timer. Instead it uses:
-  - **Folder notifications** from Windows: when a new `.exe` shows up in a watched folder, it waits until the folder has been quiet for 60 seconds (so a game still extracting isn't scanned half-way), then scans only that game's folder.
+  - **Folder notifications** from Windows: when a new `.exe` or a game folder shows up in a watched folder, it waits until that folder has been quiet for 10 seconds (every change starts the 10 seconds over, so a game still extracting or copying isn't scanned half-way), then scans only that game's folder.
   - **The process watcher** (part of the official Hydra, always on): when you start a game that's already in your library, its `.exe` gets linked right away. It doesn't add new games.
   - **A periodic scan** (every 60 minutes by default) that only opens folders whose contents changed since last time, using an index of folder timestamps kept in Hydra's own database. Nothing is written into your game folders.
   - **An uninstall check**: a few seconds after something leaves a watched folder, and every 30 minutes by default, games whose `.exe` is gone are marked as not installed (they stay in your library).

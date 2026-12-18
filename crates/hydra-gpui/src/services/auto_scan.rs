@@ -38,7 +38,7 @@ use crate::{app, ui_thread};
 /// How often the scheduler wakes up (it only compares times then).
 const TICK: Duration = Duration::from_secs(5);
 /// How long a game folder has to be quiet before it is linked.
-const QUIET: Duration = Duration::from_secs(60);
+const QUIET: Duration = Duration::from_secs(10);
 /// How long a watched folder has to be quiet after something left it
 /// before the executables are checked.
 const REMOVED_QUIET: Duration = Duration::from_secs(5);
