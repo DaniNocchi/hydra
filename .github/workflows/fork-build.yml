@@ -23,11 +23,19 @@ on:
         description: "Branch, tag or commit to build"
         type: string
         default: autoscan
+      kind:
+        description: "snapshot (v5.0.2-07-Snapshot.04, a test) or release (v5.0.2-07)"
+        type: choice
+        options: [snapshot, release]
+        default: snapshot
   workflow_call:
     inputs:
       ref:
         type: string
         required: true
+      kind:
+        type: string
+        default: snapshot
 
 concurrency:
   group: fork-build
@@ -49,22 +57,59 @@ jobs:
     timeout-minutes: 5
     outputs:
       build: ${{ steps.next.outputs.build }}
+      tag: ${{ steps.next.outputs.tag }}
     steps:
-      # the next fork build number: one more than the highest release tag
-      # (v<version>-autoscan.<n>), so every release sorts after the last one
-      - name: Next build number
+      - name: Check out Git repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      # Tags: v<Hydra version>-<release>[-Snapshot.<snapshot>], numbers two
+      # digits. Release R's snapshots come before it, release R before R+1's
+      # snapshots. The updater compares <VERSION>+autoscan.<build>, build =
+      # R * 1000 + snapshot (999 for the release itself), which keeps that
+      # order (and sorts after the old v<ver>-autoscan.<n> tags, n < 1000).
+      - name: Next tag and build number
         id: next
         env:
           GH_TOKEN: ${{ github.token }}
+          KIND: ${{ inputs.kind || 'snapshot' }}
         run: |
           set -euo pipefail
-          highest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
-            | sed -n 's/^v.*-autoscan\.\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)
-          # a test build (push) keeps the last release's number, so the next
-          # release still shows up as a Patch in it
-          step=1
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then step=0; fi
-          echo "build=$(( ${highest:-0} + step ))" >> "$GITHUB_OUTPUT"
+          version=$(tr -d '[:space:]' < VERSION)
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName')
+          # the last real release's number (10#: "08" isn't octal)
+          last=$(echo "$tags" | sed -n 's/^v[0-9.]*-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)
+          last=$((10#${last:-0}))
+          next=$((last + 1))
+          # the newest build number published, for test builds
+          newest=$(echo "$tags" | awk -F- '
+            /^v[0-9.]+-autoscan\.[0-9]+$/ { split($0, a, "."); n = a[length(a)] + 0; print n; next }
+            /^v[0-9.]+-[0-9]+-Snapshot\.[0-9]+$/ { split($3, a, "."); print ($2 + 0) * 1000 + a[2]; next }
+            /^v[0-9.]+-[0-9]+$/ { print ($2 + 0) * 1000 + 999 }' | sort -n | tail -1)
+          case "$GITHUB_EVENT_NAME:$KIND" in
+            push:*)
+              # a test build keeps the newest number, so the next snapshot
+              # or release still shows up as a Patch in it
+              build=${newest:-0}
+              tag=test-$(git rev-parse --short HEAD)
+              ;;
+            *:release)
+              build=$((next * 1000 + 999))
+              tag=$(printf 'v%s-%02d' "$version" "$next")
+              ;;
+            *:snapshot)
+              snap=$(echo "$tags" | sed -n "s/^v[0-9.]*-0*${next}-Snapshot\.\([0-9][0-9]*\)\$/\1/p" | sort -n | tail -1)
+              snap=$(( 10#${snap:-0} + 1 ))
+              if [ "$snap" -ge 999 ]; then echo "::error::too many snapshots"; exit 1; fi
+              build=$((next * 1000 + snap))
+              tag=$(printf 'v%s-%02d-Snapshot.%02d' "$version" "$next" "$snap")
+              ;;
+            *) echo "::error::unknown kind: $KIND"; exit 1 ;;
+          esac
+          echo "build=$build tag=$tag"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   windows:
     name: Windows zip
@@ -161,6 +206,7 @@ jobs:
           HYDRA_UPDATE_FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download
           HYDRA_UPDATE_RELEASES_URL: https://github.com/${{ github.repository }}/releases/latest
           HYDRA_FORK_BUILD: ${{ needs.version.outputs.build }}
+          HYDRA_FORK_TAG: ${{ needs.version.outputs.tag }}
           TEST_BUILD: ${{ github.event_name == 'push' }}
         run: |
           # a build without the key would refuse every update (a test build
@@ -325,6 +371,7 @@ jobs:
           HYDRA_UPDATE_FEED_URL: https://github.com/${{ github.repository }}/releases/latest/download
           HYDRA_UPDATE_RELEASES_URL: https://github.com/${{ github.repository }}/releases/latest
           HYDRA_FORK_BUILD: ${{ needs.version.outputs.build }}
+          HYDRA_FORK_TAG: ${{ needs.version.outputs.tag }}
           TEST_BUILD: ${{ github.event_name == 'push' }}
         run: |
           set -euo pipefail
@@ -393,6 +440,7 @@ jobs:
           FORK_SIGNING_KEY: ${{ secrets.FORK_SIGNING_KEY }}
           PUBLIC_KEY: ${{ vars.HYDRA_UPDATE_PUBLIC_KEY }}
           BUILD: ${{ needs.version.outputs.build }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "$FORK_SIGNING_KEY" ] || [ -z "$PUBLIC_KEY" ]; then
@@ -436,36 +484,99 @@ jobs:
           write_info latest.yml '*.zip'
           write_info latest-linux.yml '*.AppImage'
           echo "VERSION_FULL=$version" >> "$GITHUB_ENV"
-          echo "TAG=v$(tr -d '[:space:]' < VERSION)-autoscan.$BUILD" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          KIND: ${{ inputs.kind || 'snapshot' }}
         run: |
           set -euo pipefail
-          # the notes, like GitHub's own: what changed since the last
-          # release (this branch's commits, without branch-sync merges), and
-          # the full compare link
-          previous=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-autoscan\.[0-9]+$' | grep -vx "$TAG" \
-            | sort -t. -k4 -n | tail -n1 || true)
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' | grep -vx "$TAG" || true)
+          # the tag before this one, by build number (awk: same order as
+          # the version job)
+          order() {
+            awk -F- '
+              /^v[0-9.]+-autoscan\.[0-9]+$/ { split($0, a, "."); print a[length(a)] + 0, $0; next }
+              /^v[0-9.]+-[0-9]+-Snapshot\.[0-9]+$/ { split($3, a, "."); print ($2 + 0) * 1000 + a[2], $0; next }
+              /^v[0-9.]+-[0-9]+$/ { print ($2 + 0) * 1000 + 999, $0 }' | sort -n | cut -d' ' -f2
+          }
+          previous_any=$(echo "$tags" | order | tail -n1)
+          previous_release=$(echo "$tags" | grep -E '^v[0-9.]+-[0-9]+$' | order | tail -n1 || true)
+          if [ "$KIND" = release ]; then
+            # what really changed since the last release: the "Next
+            # release" part of CHANGELOG.md, kept by hand (a change that a
+            # later snapshot undid is taken out of it)
+            awk '/^## Next release/ { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes-body.md
+            if ! grep -q '[^[:space:]]' notes-body.md; then
+              echo "::error::CHANGELOG.md's \"## Next release\" is empty: write what changed first"
+              exit 1
+            fi
+            previous=$previous_release
+          else
+            # a snapshot: its commits since the snapshot or release before it
+            git log --first-parent --format='- %s (%h)' "${previous_any:+$previous_any..}HEAD" \
+              | grep -vE '^- Merge (remote-tracking )?branch ' > notes-body.md || echo "- No changes" > notes-body.md
+            previous=$previous_any
+          fi
           {
             echo "## What's Changed"
             echo
+            cat notes-body.md
+            echo
             if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then
-              git log --first-parent --format='- %s (%h)' "$previous..HEAD" \
-                | grep -vE '^- Merge (remote-tracking )?branch ' || echo "- No changes"
-              echo
               echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$TAG"
-            else
-              echo "- First release of the fork, based on Hydra $(tr -d '[:space:]' < VERSION)"
             fi
           } > notes.md
           cat notes.md
-          gh release create "$TAG" dist/*.zip dist/*.AppImage dist/*.deb dist/*.rpm \
-            dist/latest.yml dist/latest.yml.sig dist/latest-linux.yml dist/latest-linux.yml.sig \
+          files=(dist/*.zip dist/*.AppImage dist/*.deb dist/*.rpm
+            dist/latest.yml dist/latest.yml.sig dist/latest-linux.yml dist/latest-linux.yml.sig)
+          # a release is "latest" (what Patch offers everyone); a snapshot is
+          # a prerelease, offered only with "Get snapshots" on
+          if [ "$KIND" = release ]; then
+            kind_flags=(--latest)
+          else
+            kind_flags=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$(git rev-parse HEAD)" \
             --title "$TAG" \
             --notes-file notes.md \
-            --latest
+            "${kind_flags[@]}"
+          # the snapshot channel (crates/hydra-gpui/src/services/app_update.rs):
+          # one moving prerelease that always holds the newest snapshot or
+          # release, so "Get snapshots" also gets releases
+          channel=snapshot-channel
+          if ! gh release view "$channel" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$channel" --repo "$GITHUB_REPOSITORY" \
+              --target "$(git rev-parse HEAD)" --title "Snapshot channel" \
+              --notes "Used by the app's \"Get snapshots\" setting: always the newest snapshot or release. Download from the numbered releases instead." \
+              --prerelease --latest=false
+          fi
+          gh release view "$channel" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+            | while read -r asset; do
+                gh release delete-asset "$channel" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+              done
+          gh release upload "$channel" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$channel" --repo "$GITHUB_REPOSITORY" \
+            --notes "Used by the app's \"Get snapshots\" setting. Now: $TAG. Download from the numbered releases instead." \
+            --prerelease --latest=false
+
+      # a release: its changes move under its own heading in CHANGELOG.md,
+      # and "Next release" starts over
+      - name: Move the changelog under the release
+        if: ${{ (inputs.kind || 'snapshot') == 'release' }}
+        env:
+          BRANCH: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          date=$(date -u +%Y-%m-%d)
+          awk -v tag="$TAG" -v date="$date" '
+            /^## Next release/ { print; print ""; print "## " tag " (" date ")"; next }
+            { print }' CHANGELOG.md > CHANGELOG.new
+          mv CHANGELOG.new CHANGELOG.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "CHANGELOG: $TAG"
+          git push origin "HEAD:${BRANCH:-autoscan}"

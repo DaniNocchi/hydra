@@ -1,0 +1,65 @@
+name: Fork - rename the first test releases
+
+# autoscan fork, run once: the first releases (v5.0.2-autoscan.1 to .6) were
+# test builds. They become snapshots of the first release under the new
+# names (v5.0.2-01-Snapshot.01 to .06): new tag on the same commit, title,
+# notes (the commits since the snapshot before), prerelease. The old tags
+# are deleted. Releases already renamed are skipped, so a rerun is safe.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  retag:
+    name: Rename
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Rename the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # upstream's 5.0.2, the base of the first snapshot
+          previous=v5.0.2
+          git rev-parse -q --verify "refs/tags/$previous" >/dev/null || previous=""
+          for n in 1 2 3 4 5 6; do
+            old="v5.0.2-autoscan.$n"
+            new=$(printf 'v5.0.2-01-Snapshot.%02d' "$n")
+            if ! git rev-parse -q --verify "refs/tags/$old" >/dev/null; then
+              echo "$old: gone (already renamed?)"
+              previous=$new
+              continue
+            fi
+            sha=$(git rev-list -n1 "$old")
+            {
+              echo "## What's Changed"
+              echo
+              if [ -n "$previous" ]; then
+                git log --first-parent --format='- %s (%h)' "$previous..$sha" \
+                  | grep -vE '^- Merge (remote-tracking )?branch |^- Merge pull request ' || echo "- Same code as the snapshot before, built again"
+                echo
+                echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$new"
+              else
+                echo "- First snapshot of the fork, based on Hydra 5.0.2"
+              fi
+            } > notes.md
+            cat notes.md
+            git tag -f "$new" "$sha"
+            git push -f origin "refs/tags/$new"
+            gh release edit "$old" --repo "$GITHUB_REPOSITORY" \
+              --tag "$new" --title "$new" --notes-file notes.md \
+              --prerelease --latest=false
+            git push origin ":refs/tags/$old"
+            previous=$new
+          done

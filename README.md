@@ -51,6 +51,9 @@ The official updater is turned off. This fork updates only from **its own** [Rel
 - When a new fork build is out, a **Patch** button shows up in the title bar.
 - Nothing downloads until you click it.
 - Every update is checked against the fork's signing key. Unsigned or tampered updates are refused.
+- Two kinds of builds:
+  - **Releases**, `v5.0.2-07`: what Patch offers. The release notes list what really changed since the release before ([CHANGELOG.md](CHANGELOG.md)).
+  - **Snapshots**, `v5.0.2-07-Snapshot.04`: test builds on the way to release 07, published as pre-releases. Patch offers them only with **Settings → General → Updates → Get snapshots** turned on.
 
 New official Hydra versions are merged into the fork automatically, built and released by GitHub Actions, so the fork follows upstream without anyone building it by hand.
 
@@ -76,7 +79,7 @@ The fork's executable isn't code-signed with a paid certificate, so Windows Smar
 | Workflow | What it does |
 | --- | --- |
 | [`fork-sync.yml`](.github/workflows/fork-sync.yml) | Every 6 hours, merges the newest official Hydra release into `autoscan`. Stops if there's a conflict. |
-| [`fork-build.yml`](.github/workflows/fork-build.yml) | Runs the tests, builds the Windows zip, signs the update feed and publishes a release named `v<version>-autoscan.<n>`. |
+| [`fork-build.yml`](.github/workflows/fork-build.yml) | Runs the tests, builds the Windows zip and the Linux AppImage, deb and rpm, signs the update feeds and publishes a snapshot (`v<version>-<release>-Snapshot.<n>`) or a release (`v<version>-<release>`). |
 
 Pushes to `claude/**` branches run the tests and the Windows build without publishing anything.
 

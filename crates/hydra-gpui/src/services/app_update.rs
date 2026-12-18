@@ -396,13 +396,16 @@ fn recheck_pending() {
 /// The check for updates: the feed, then (when this copy can
 /// install itself) the download and staging.
 pub fn check(_cx: &mut App) {
-    let config = match Config::from_env() {
+    let mut config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {
             log::error!("Auto-update: {e}");
             return;
         }
     };
+    if FORK_BUILD && app::preference(SNAPSHOTS_PREF) {
+        snapshot_channel(&mut config);
+    }
     if config.feed_url.is_none() && config.releases_feed.is_none() {
         log::info!("Auto-update: no release feed configured");
         return;
@@ -420,6 +423,29 @@ pub fn check(_cx: &mut App) {
             BUSY.store(false, Ordering::SeqCst);
         })
         .ok();
+}
+
+/// autoscan fork: "Get snapshots" on: updates come from the snapshot
+/// channel (the `snapshot-channel` release, which the fork's workflow
+/// refreshes with every snapshot and every release, so it always holds the
+/// newest of both); off, only from the latest real release.
+pub const SNAPSHOTS_PREF: &str = "forkSnapshots";
+const SNAPSHOT_TAG: &str = "snapshot-channel";
+
+fn snapshot_channel(config: &mut Config) {
+    let Some(feed) = config.feed_url.as_deref() else {
+        return;
+    };
+    let Some(repo) = feed
+        .trim_end_matches('/')
+        .strip_suffix("/releases/latest/download")
+        .map(str::to_string)
+    else {
+        log::warn!("Auto-update: no snapshot channel for the feed {feed}");
+        return;
+    };
+    config.feed_url = Some(format!("{repo}/releases/download/{SNAPSHOT_TAG}"));
+    config.releases_url = Some(format!("{repo}/releases"));
 }
 
 /// "Get updates early": prereleases, and stable releases before the
@@ -905,4 +931,24 @@ fn dev_state(state: &str, cx: &mut App) {
         }
     };
     set_phase(phase, cx);
+}
+
+#[cfg(test)]
+mod fork_tests {
+    #[test]
+    fn the_snapshot_channel_is_the_moving_release() {
+        let mut config = hydra_update::Config {
+            feed_url: Some("https://github.com/o/r/releases/latest/download".into()),
+            ..Default::default()
+        };
+        super::snapshot_channel(&mut config);
+        assert_eq!(
+            config.feed_url.as_deref(),
+            Some("https://github.com/o/r/releases/download/snapshot-channel")
+        );
+        assert_eq!(
+            config.releases_url.as_deref(),
+            Some("https://github.com/o/r/releases")
+        );
+    }
 }

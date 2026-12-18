@@ -16,6 +16,9 @@ const KEYS: &[&str] = &[
     // autoscan fork: the fork's build number (the workflow's run number),
     // appended to the version as `+autoscan.<n>` so the fork's releases sort
     "HYDRA_FORK_BUILD",
+    // autoscan fork: the release's tag (v5.0.2-07, v5.0.2-07-Snapshot.04),
+    // shown in the settings; empty for a local build
+    "HYDRA_FORK_TAG",
 ];
 
 fn main() {

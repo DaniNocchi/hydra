@@ -51,16 +51,16 @@ const SETTINGS_RADIUS: f32 = 8.0;
 const SETTINGS_INNER_RADIUS: f32 = SETTINGS_RADIUS - 1.0;
 const TRACKER_LINE_HEIGHT: f32 = 18.0;
 
-/// autoscan fork: "Hydra 5.0.2 · Auto Scan build 2" at the sidebar's foot.
+/// autoscan fork: the release's tag at the sidebar's foot
+/// ("Hydra v5.0.2-07-Snapshot.04"), or "Hydra 5.0.2 · local build".
 fn fork_version_label() -> SharedString {
-    let full = hydra_update::fork_version(hydra_core::config::app_version());
-    let (version, build) = full
-        .split_once("+autoscan.")
-        .unwrap_or((full.as_str(), "0"));
-    crate::app::tr_with(
-        "settings.fork_version",
-        &[("version", version.into()), ("build", build.into())],
-    )
+    match hydra_update::fork_tag() {
+        Some(tag) => crate::app::tr_with("settings.fork_version", &[("tag", tag.into())]),
+        None => crate::app::tr_with(
+            "settings.fork_version_local",
+            &[("version", hydra_core::config::app_version().trim().into())],
+        ),
+    }
 }
 
 /// The categories in order (no Big Picture category).
@@ -1205,6 +1205,17 @@ impl SettingsPage {
                             cx,
                         )),
                 )
+            })
+            // autoscan fork: its own update choice, the snapshot channel
+            .when(crate::services::app_update::FORK_BUILD, |d| {
+                d.child(group(tr("settings.updates")).child(self.hinted(
+                    crate::services::app_update::SNAPSHOTS_PREF,
+                    tr("settings.fork_snapshots"),
+                    tr("settings.fork_snapshots_hint"),
+                    prefs::flag(&p, crate::services::app_update::SNAPSHOTS_PREF),
+                    true,
+                    cx,
+                )))
             })
             .into_any_element()
     }

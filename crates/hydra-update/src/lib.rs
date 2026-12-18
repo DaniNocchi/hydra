@@ -125,6 +125,12 @@ pub fn fork_version(app_version: &str) -> String {
     format!("{}+autoscan.{build}", app_version.trim())
 }
 
+/// autoscan fork: the release's tag (`v5.0.2-07`, `v5.0.2-07-Snapshot.04`,
+/// `test-<commit>` for a test build); `None` for a local build.
+pub fn fork_tag() -> Option<&'static str> {
+    Some(env!("HYDRA_BUILD_HYDRA_FORK_TAG").trim()).filter(|t| !t.is_empty())
+}
+
 /// How this copy of the app can be updated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
