@@ -598,6 +598,9 @@ jobs:
           BRANCH: ${{ inputs.ref }}
         run: |
           set -euo pipefail
+          # the branch may have moved on while this ran: edit its newest CHANGELOG
+          git fetch origin "${BRANCH:-autoscan}"
+          git checkout -B changelog FETCH_HEAD
           date=$(date -u +%Y-%m-%d)
           awk -v tag="$TAG" -v date="$date" '
             /^## Next release/ { print; print ""; print "## " tag " (" date ")"; next }
