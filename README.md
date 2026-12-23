@@ -52,8 +52,8 @@ The official updater is turned off. This fork updates only from **its own** [Rel
 - Nothing downloads until you click it.
 - Every update is checked against the fork's signing key. Unsigned or tampered updates are refused.
 - Two kinds of builds:
-  - **Releases**, `v5.0.2-07`: what Patch offers. The release notes list what really changed since the release before ([CHANGELOG.md](CHANGELOG.md)).
-  - **Snapshots**, `v5.0.2-07-Snapshot.04`: test builds on the way to release 07, published as pre-releases. Patch offers them only with **Settings → General → Updates → Get snapshots** turned on.
+  - **Releases**, `v5.0.4-01`: what Patch offers. The number after the Hydra version starts over at 01 whenever the fork moves to a new Hydra version. The release notes list what really changed since the release before ([CHANGELOG.md](CHANGELOG.md)).
+  - **Snapshots**, `v5.0.4-02-Snapshot.03`: test builds on the way to release 02, published as pre-releases. Patch offers them only with **Settings → General → Updates → Get snapshots** turned on.
 
 New official Hydra versions are merged into the fork automatically, built and released by GitHub Actions, so the fork follows upstream without anyone building it by hand.
 

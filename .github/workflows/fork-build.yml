@@ -67,8 +67,9 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
 
       # Tags: v<Hydra version>-<release>[-Snapshot.<snapshot>], numbers two
-      # digits. Release R's snapshots come before it, release R before R+1's
-      # snapshots. The updater compares <VERSION>+autoscan.<build>, build =
+      # digits. The release number starts over at 01 with each new Hydra
+      # version (Dani's rule). Release R's snapshots come before it, release
+      # R before R+1's snapshots. The updater compares <VERSION>+autoscan.<build>, build =
       # R * 1000 + snapshot (999 for the release itself), which keeps that
       # order (and sorts after the old v<ver>-autoscan.<n> tags, n < 1000).
       - name: Next tag and build number
@@ -79,7 +80,11 @@ jobs:
         run: |
           set -euo pipefail
           version=$(tr -d '[:space:]' < VERSION)
-          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName')
+          # only this Hydra version's tags: the numbers start over with each
+          # one (the updater compares the Hydra version first: 5.0.4+autoscan.1001
+          # is newer than 5.0.2+autoscan.1999)
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName --jq '.[].tagName' \
+            | grep -F "v$version-" || true)
           # the last real release's number (10#: "08" isn't octal)
           last=$(echo "$tags" | sed -n 's/^v[0-9.]*-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1)
           last=$((10#${last:-0}))
