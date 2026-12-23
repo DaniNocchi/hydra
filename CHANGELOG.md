@@ -11,6 +11,7 @@ release's own heading.
 
 ## Next release
 
+- Based on Hydra **5.0.4** (was 5.0.2): everything new in the official 5.0.3 and 5.0.4.
 - The metallic Hydra Neo icon everywhere: app, Windows installer, Linux packages and notifications.
 - Windows: the "Another Hydra is open" box now asks Yes/No; before, its OK button didn't close the other Hydra.
 - Windows: Settings → Apps shows the fork's full version (like 5.0.2-02) and keeps it current after each Patch.

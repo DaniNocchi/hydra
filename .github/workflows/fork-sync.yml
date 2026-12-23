@@ -71,11 +71,36 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # the fork's README always wins (.gitattributes: README.md merge=ours)
           git config merge.ours.driver true
-          if ! git merge --no-edit "$tag" -m "Merge upstream $tag into $BRANCH"; then
-            git diff --name-only --diff-filter=U | sed 's/^/::error::conflict: /'
-            git merge --abort
+          fail() {
             echo "::error::merging $tag conflicts: merge it by hand and push $BRANCH"
             exit 1
+          }
+          if git merge-base HEAD "$tag" > /dev/null; then
+            if ! git merge --no-edit "$tag" -m "Merge upstream $tag into $BRANCH"; then
+              git diff --name-only --diff-filter=U | sed 's/^/::error::conflict: /'
+              git merge --abort
+              fail
+            fi
+          else
+            # upstream sometimes publishes a release on a rewritten history
+            # (5.0.3 shares no commit with 5.0.2): merge it against the last
+            # upstream release this branch already has, as the common base
+            git fetch --no-tags upstream '+refs/tags/v*:refs/tags/v*'
+            base=$(git tag --merged HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+            if [ -z "$base" ]; then
+              echo "::error::$tag shares no history with $BRANCH and no upstream release is merged in"
+              exit 1
+            fi
+            echo "Unrelated history: merging $tag with $base as the base"
+            git read-tree -m -u "$base" HEAD "$tag"
+            if ! git merge-index -o -q git-merge-one-file -a; then
+              git ls-files -u | awk '{print $4}' | sort -u | sed 's/^/::error::conflict: /'
+              fail
+            fi
+            tree=$(git write-tree)
+            commit=$(git commit-tree "$tree" -p HEAD -p "$tag" \
+              -m "Merge upstream $tag into $BRANCH" -m "Unrelated upstream history; merged against $base.")
+            git reset -q --hard "$commit"
           fi
           git push origin "HEAD:$BRANCH"
           echo "merged=true" >> "$GITHUB_OUTPUT"

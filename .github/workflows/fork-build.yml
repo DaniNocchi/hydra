@@ -17,6 +17,8 @@ on:
   push:
     branches:
       - "claude/**"
+      # one branch per feature (Dani), tested before it merges into autoscan
+      - "feature/**"
   workflow_dispatch:
     inputs:
       ref:
