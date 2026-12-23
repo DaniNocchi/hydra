@@ -1529,15 +1529,24 @@ fn add_to_library_handler(
                     &title,
                     platform.as_deref(),
                 )
-                .is_ok()
             },
-            move |ok, cx| {
+            move |result, cx| {
                 use hydra_bp_data::helpers::library_toast::{ToastMutation, library_toast};
                 ADDING_TO_LIBRARY.with(|a| a.set(false));
                 crate::big_picture::library::reload(cx);
                 crate::shell::reload_library(cx);
-                if ok {
-                    show_game_toast(library_toast(&source, ToastMutation::Added, None), cx);
+                match result {
+                    Ok(_) => {
+                        show_game_toast(library_toast(&source, ToastMutation::Added, None), cx)
+                    }
+                    Err(error) => {
+                        log::error!("Failed to add game to library: {error}");
+                        crate::big_picture::components::toast::show_error(
+                            crate::app::tr("game_details.failed_add_to_library"),
+                            Default::default(),
+                            cx,
+                        );
+                    }
                 }
             },
         );
@@ -1601,8 +1610,8 @@ fn open_settings_modal(game: Option<LibraryGame>) -> nav::Handler {
 }
 
 /// The download modal's game: the download copy's identity (else the
-/// game's, else the route's), the resolved title, the preferred hero and
-/// the known download sources.
+/// game's, else the route's), the resolved title and the preferred
+/// hero.
 fn download_game_props(
     view: &GameDetailsView,
     shop: &str,
@@ -1611,17 +1620,6 @@ fn download_game_props(
     preferred: &hydra_bp_data::helpers::preferred_assets::ResolvedPreferredGameAssets,
 ) -> DownloadGame {
     let identity = view.download_game.as_ref().or(view.game.as_ref());
-    let sources = preferred
-        .assets
-        .download_sources
-        .as_ref()
-        .or_else(|| view.game.as_ref().and_then(|g| g.get("downloadSources")))
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        });
     DownloadGame {
         object_id: identity
             .map(|g| g.object_id().to_string())
@@ -1631,7 +1629,6 @@ fn download_game_props(
             .unwrap_or_else(|| shop.to_string()),
         title: title.to_string(),
         library_hero_image_url: Some(preferred.hero_src.clone()).filter(|s| !s.is_empty()),
-        download_sources: sources,
     }
 }
 
@@ -2032,22 +2029,11 @@ pub(in crate::big_picture) fn assets_record(
             hydra_db::keys::ARTWORK_SELECTION,
             &hydra_db::keys::game("launchbox", object_id),
         );
-        let mut composed = hydra_core::library::compose_assets_with_artwork(
+        return hydra_core::library::compose_assets_with_artwork(
             assets.and_then(|a| a.as_object().cloned()),
             selection.as_ref(),
         )
         .unwrap_or_default();
-        // A LaunchBox assets record goes without `downloadSources`: the main
-        // window's loader writes `[]`, a known empty list that would keep the
-        // download modal from asking for repacks.
-        if composed
-            .get("downloadSources")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-        {
-            composed.remove("downloadSources");
-        }
-        return composed;
     }
     let app_id = if shop == "steam" {
         object_id.parse::<u64>().unwrap_or(0)

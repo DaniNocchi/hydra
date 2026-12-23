@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { levelDBService } from "@renderer/services/leveldb.service";
-import type { DownloadSource } from "@types";
 import { useAppDispatch } from "./redux";
 import { setGenres, setTags } from "@renderer/features";
 import { logger } from "@renderer/logger";
@@ -44,8 +42,7 @@ async function getLocalizedSteamMetadata<T>(endpoint: string, locale: string) {
 const catalogueCache: {
   publishers: string[] | null;
   developers: string[] | null;
-  downloadSources: DownloadSource[] | null;
-} = { publishers: null, developers: null, downloadSources: null };
+} = { publishers: null, developers: null };
 
 export function useCatalogue() {
   const dispatch = useAppDispatch();
@@ -57,9 +54,6 @@ export function useCatalogue() {
   const [steamDevelopers, setSteamDevelopers] = useState<string[] | null>(
     catalogueCache.developers
   );
-  const [downloadSources, setDownloadSources] = useState<
-    DownloadSource[] | null
-  >(catalogueCache.downloadSources);
 
   const getSteamFilters = useCallback(async () => {
     const [tags, genres] = await Promise.all([
@@ -103,36 +97,18 @@ export function useCatalogue() {
       });
   }, []);
 
-  const getDownloadSources = useCallback(() => {
-    levelDBService.values("downloadSources").then((results) => {
-      const sources = (results as DownloadSource[]).filter(
-        (source) => !!source.fingerprint
-      );
-      catalogueCache.downloadSources = sources;
-      setDownloadSources(sources);
-    });
-  }, []);
-
   useEffect(() => {
     getSteamFilters();
     getSteamPublishers();
     getSteamDevelopers();
-    getDownloadSources();
-  }, [
-    getSteamFilters,
-    getSteamPublishers,
-    getSteamDevelopers,
-    getDownloadSources,
-  ]);
+  }, [getSteamFilters, getSteamPublishers, getSteamDevelopers]);
 
   return {
     steamPublishers: steamPublishers ?? [],
-    downloadSources: downloadSources ?? [],
     steamDevelopers: steamDevelopers ?? [],
     loadingLists: {
       publishers: steamPublishers === null,
       developers: steamDevelopers === null,
-      downloadSources: downloadSources === null,
     },
   };
 }
